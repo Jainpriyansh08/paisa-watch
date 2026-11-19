@@ -1,0 +1,119 @@
+/**
+ * Paisa Watch — Gmail poller (Google Apps Script, runs inside your own Google account).
+ *
+ * Reads ONLY IDFC FIRST alert emails and forwards their text to the Worker, signed with HMAC.
+ * It never modifies, labels or deletes mail. All parsing happens in the Worker (tested code).
+ *
+ * Script properties (Project Settings → Script properties):
+ *   WORKER_URL          e.g. https://paisa-watch.<you>.workers.dev
+ *   GMAIL_HMAC_SECRET   same value as the Worker secret
+ *   ALERT_EMAIL         optional; where to send "Worker unreachable" emails (defaults to you)
+ *
+ * Setup: run `setup()` once from the editor and approve the permissions.
+ */
+
+var QUERY = 'from:(noreply@idfcfirstbank.com OR transaction.alerts@idfcfirstbank.com)';
+var MAX_PER_REQUEST = 50;
+
+function props_() { return PropertiesService.getScriptProperties(); }
+
+/** Installs the 5-minute trigger (idempotent). */
+function setup() {
+  ScriptApp.getProjectTriggers().forEach(function (t) {
+    if (t.getHandlerFunction() === 'poll') ScriptApp.deleteTrigger(t);
+  });
+  ScriptApp.newTrigger('poll').timeBased().everyMinutes(5).create();
+  poll();
+}
+
+/** Live polling: last 2 days of alerts; the Worker ignores anything it has already seen. */
+function poll() {
+  var seen = loadSeen_();
+  var messages = collect_(QUERY + ' newer_than:2d', 0, 100).filter(function (m) { return !seen[m.id]; });
+  var ok = true;
+  for (var i = 0; i < messages.length || i === 0; i += MAX_PER_REQUEST) {
+    var batch = messages.slice(i, i + MAX_PER_REQUEST);
+    // Send even an empty batch: it is the heartbeat that proves the poller is alive.
+    var res = send_({ live: true, messages: batch });
+    if (res.ok) batch.forEach(function (m) { seen[m.id] = Date.now(); });
+    else ok = false;
+  }
+  saveSeen_(seen);
+  trackHealth_(ok);
+}
+
+/**
+ * Historical backfill — never triggers live alerts.
+ * Example: backfill('2026/10/01') then run again until it logs "done".
+ */
+function backfill(afterDate) {
+  var start = Number(props_().getProperty('BACKFILL_OFFSET') || '0');
+  var batch = collect_(QUERY + ' after:' + afterDate, start, MAX_PER_REQUEST);
+  if (!batch.length) { props_().deleteProperty('BACKFILL_OFFSET'); Logger.log('done'); return; }
+  var res = send_({ live: false, messages: batch });
+  if (!res.ok) throw new Error('Backfill failed: ' + res.code + ' ' + res.text);
+  props_().setProperty('BACKFILL_OFFSET', String(start + MAX_PER_REQUEST));
+  Logger.log('sent ' + batch.length + ' messages from offset ' + start + ' — run again to continue');
+}
+
+function collect_(query, start, max) {
+  var out = [];
+  var threads = GmailApp.search(query, start, max);
+  threads.forEach(function (th) {
+    th.getMessages().forEach(function (m) {   // every message: Gmail groups same-day alerts into one thread
+      out.push({
+        id: m.getId(),
+        from: m.getFrom(),
+        subject: m.getSubject(),
+        body: m.getPlainBody().slice(0, 4000),
+        receivedAt: m.getDate().toISOString()
+      });
+    });
+  });
+  return out;
+}
+
+function send_(payload) {
+  var p = props_();
+  var url = p.getProperty('WORKER_URL'), secret = p.getProperty('GMAIL_HMAC_SECRET');
+  if (!url || !secret) throw new Error('Set WORKER_URL and GMAIL_HMAC_SECRET in Script properties');
+  var body = JSON.stringify(payload);
+  var ts = String(Math.floor(Date.now() / 1000));
+  var sig = Utilities.computeHmacSha256Signature(ts + '.' + body, secret, Utilities.Charset.UTF_8).map(function (b) {
+    return ('0' + (b & 0xff).toString(16)).slice(-2);
+  }).join('');
+  try {
+    var r = UrlFetchApp.fetch(url.replace(/\/$/, '') + '/v1/ingest/gmail', {
+      method: 'post', contentType: 'application/json', payload: body, muteHttpExceptions: true,
+      headers: { 'x-pw-timestamp': ts, 'x-pw-signature': sig }
+    });
+    var code = r.getResponseCode();
+    return { ok: code === 200, code: code, text: r.getContentText().slice(0, 300) };
+  } catch (e) {
+    return { ok: false, code: 0, text: String(e) };
+  }
+}
+
+/** Remember sent message ids for 3 days to save quota (the Worker is idempotent regardless). */
+function loadSeen_() {
+  var raw = props_().getProperty('SEEN') || '{}';
+  var seen = JSON.parse(raw), cutoff = Date.now() - 3 * 86400000;
+  Object.keys(seen).forEach(function (k) { if (seen[k] < cutoff) delete seen[k]; });
+  return seen;
+}
+function saveSeen_(seen) { props_().setProperty('SEEN', JSON.stringify(seen)); }
+
+/** Independent failure channel: if the Worker is unreachable for 3 polls in a row, email yourself once. */
+function trackHealth_(ok) {
+  var p = props_();
+  if (ok) { p.setProperty('FAILS', '0'); p.deleteProperty('EMAILED'); return; }
+  var fails = Number(p.getProperty('FAILS') || '0') + 1;
+  p.setProperty('FAILS', String(fails));
+  if (fails >= 3 && !p.getProperty('EMAILED')) {
+    MailApp.sendEmail(p.getProperty('ALERT_EMAIL') || Session.getActiveUser().getEmail(),
+      'Paisa Watch: Worker unreachable',
+      'The Gmail poller could not deliver alerts for ' + fails + ' runs. Card spending is not being recorded. ' +
+      'Check the Worker deployment and the GMAIL_HMAC_SECRET. Mail is safe in Gmail and will be re-sent when it recovers (last 2 days).');
+    p.setProperty('EMAILED', '1');
+  }
+}

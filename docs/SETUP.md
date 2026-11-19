@@ -1,0 +1,54 @@
+# Setup (one time, ≈30 minutes)
+
+You need: a free Cloudflare account, Telegram, your Google account, your iPhone. Generate every secret with `openssl rand -hex 32` (or any password manager, ≥32 random characters). Never paste secrets into chats.
+
+## 1. Deploy the Worker
+```bash
+npm install
+npx wrangler login
+npx wrangler d1 create paisa-watch          # copy database_id into wrangler.toml
+npm run db:migrate:remote
+npx wrangler secret put SMS_INGEST_TOKEN
+npx wrangler secret put GMAIL_HMAC_SECRET
+npx wrangler secret put API_TOKEN
+npx wrangler secret put TELEGRAM_WEBHOOK_SECRET
+npm run deploy                               # prints https://paisa-watch.<you>.workers.dev
+curl https://paisa-watch.<you>.workers.dev/v1/health   # {"ok":true}
+```
+
+## 2. Telegram bot
+1. In Telegram, message **@BotFather** → `/newbot` → copy the token → `npx wrangler secret put TELEGRAM_BOT_TOKEN`.
+2. Point the bot at the Worker (run in your own terminal):
+   ```bash
+   curl "https://api.telegram.org/bot$TOKEN/setWebhook" \
+     -d "url=https://paisa-watch.<you>.workers.dev/v1/telegram" -d "secret_token=$TELEGRAM_WEBHOOK_SECRET"
+   ```
+3. Send `/whoami` to your bot → it replies with your chat id (only works until a chat id is set) → `npx wrangler secret put TELEGRAM_CHAT_ID`.
+4. Send `/status` — you should get a reply.
+
+## 3. Your settings
+Set personal values (used for transfer/salary/rent detection). Example — adjust to how your bank prints them:
+```bash
+npx wrangler d1 execute paisa-watch --remote --command "INSERT OR REPLACE INTO settings (key,value) VALUES
+ ('ownNames','[\"YOUR NAME AS PRINTED\"]'),
+ ('employerPatterns','[\"EMPLOYER NAME\"]'),
+ ('rentPatterns','[\"LANDLORD NAME\"]'),
+ ('cycleLimitPaise','15000000')"
+```
+
+## 4. Gmail poller (Apps Script)
+1. Open https://script.google.com → New project → name it "Paisa Watch".
+2. Paste `apps-script/Code.gs`. Project Settings → tick "Show appsscript.json" → paste `apps-script/appsscript.json`.
+3. Project Settings → Script properties: `WORKER_URL`, `GMAIL_HMAC_SECRET` (same value as the Worker).
+4. Run `setup` once → approve. Google will warn the app is unverified (it's your own script) → Advanced → continue.
+5. Run `backfill` with `'2026/10/01'` repeatedly until the log says `done` (history is stored without alerts).
+6. `/status` in Telegram should show Gmail ✅.
+
+## 5. iPhone Shortcuts
+Follow [IOS_SHORTCUTS.md](IOS_SHORTCUTS.md). Then make a ₹1 UPI payment and check you get one Telegram ping.
+
+## 6. Make alerts noticeable
+Telegram → the bot chat → Notifications → choose a distinct sound. iOS Settings → Focus → each Focus → Apps → allow Telegram (or the bot chat won't break through). Silent mode still silences sounds — that's iOS.
+
+## 7. Send parser samples (important)
+Copy 3–5 recent SBI SMS and 3–5 IDFC savings SMS (debit and credit), **replace account digits and names**, and add them to `test/helpers.ts` fixtures, or paste them to Claude. The IDFC savings parser is a guess until then.

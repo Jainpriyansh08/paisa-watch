@@ -1,0 +1,33 @@
+# Security and privacy
+
+## What the system never touches
+Bank passwords, UPI PINs, card numbers/CVV, OTPs. Access is read-only: Gmail scope `gmail.readonly`; SMS is forwarded only for messages you choose by phrase. OTP-looking SMS are discarded and not stored, even if forwarded.
+
+## Endpoints
+| Endpoint | Auth | Notes |
+|---|---|---|
+| `POST /v1/ingest/gmail` | HMAC-SHA256 over `timestamp.body`, ±5 min | Replays inside the window are harmless (idempotent). |
+| `POST /v1/ingest/sms` | Bearer token (≥24 chars, constant-time compare) | iOS Shortcuts cannot compute HMACs, so a long random token + rate limit (30/min) + idempotency. Rotate if the phone is lost. |
+| `POST /v1/telegram` | Telegram `secret_token` header | Replies only to your chat id; strangers are ignored. |
+| `GET /v1/summary`, `/v1/export` | Bearer `API_TOKEN` | Private API for the future dashboard. |
+| `GET /v1/health` | none | Returns `{ok:true}` only. |
+
+The Worker refuses requests if a secret is missing or shorter than 24 characters. Secrets live in Cloudflare secrets and Apps Script *Script properties*, never in git (`.dev.vars` is git-ignored).
+
+## Data stored
+Last-4 account masks, merchant names, amounts, dates, raw alert text (for parser replay; bodies pruned after `RAW_RETENTION_DAYS`, default 400).
+
+## Third parties
+| Party | Sees |
+|---|---|
+| Google | Already has your emails; Apps Script runs in your account. |
+| Cloudflare | Ledger data at rest (D1) and in transit. |
+| Telegram | Alert text: amount, merchant, totals. Not end-to-end encrypted (bot chats never are). |
+| Apple | Shortcuts runs on-device. |
+No AI provider receives data. Any future AI categorisation would send merchant names only, opt-in.
+
+## Rotation
+`openssl rand -hex 32` → `wrangler secret put NAME` → update the Shortcut / Script property. Telegram: `/revoke` in BotFather, then reset the webhook.
+
+## Known gaps (Phase 4)
+Dashboard authentication design (passkey or Cloudflare Access) not built yet. No at-rest encryption beyond Cloudflare's own.

@@ -1,0 +1,21 @@
+name = "paisa-watch"
+main = "src/worker.ts"
+compatibility_date = "2025-01-01"
+workers_dev = true
+
+# 22:00 IST daily digest (16:30 UTC) + every-10-minute maintenance (retries, staleness checks, retention).
+[triggers]
+crons = ["*/10 * * * *", "30 16 * * *"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "paisa-watch"
+database_id = "REPLACE_WITH_ID_FROM_wrangler_d1_create"
+migrations_dir = "migrations"
+
+[observability]
+enabled = true
+
+# Secrets (never in this file): wrangler secret put <NAME>
+#   TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, TELEGRAM_WEBHOOK_SECRET,
+#   SMS_INGEST_TOKEN, GMAIL_HMAC_SECRET, API_TOKEN

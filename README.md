@@ -1,0 +1,43 @@
+# Paisa Watch
+
+A private, single-user money system. It captures every payment from your IDFC FIRST credit cards, SBI (Google Pay UPI) and IDFC FIRST savings, keeps one deduplicated ledger in exact paise, tracks a salary-cycle budget (29th → 28th), and pings your iPhone on Telegram: quietly before the limit, loudly on **every** payment after it.
+
+```
+IDFC card emails ─► Gmail ─► Apps Script poller (5 min, HMAC-signed) ─┐
+SBI + IDFC SMS ─► iPhone Shortcuts automation (bearer token) ─────────┼─► Cloudflare Worker ─► D1 (SQLite) ledger
+Telegram commands ◄──────────────────────────────────────────────────┘          │
+                                                                                └─► Telegram alerts, 10 PM digest
+```
+
+| | |
+|---|---|
+| Status | **Phase 1 built and tested locally — not yet deployed.** See [`PROGRESS.md`](PROGRESS.md). |
+| Cost | ₹0/month (Cloudflare Workers + D1 free tier, Telegram, Apps Script). |
+| Stack | TypeScript Worker, D1, Apps Script, iOS Shortcuts, Telegram Bot API. |
+
+## Quick start
+
+```bash
+npm install
+npm test            # 59 deterministic tests, synthetic data only
+npm run typecheck
+```
+
+Deploying and connecting your accounts: [`docs/SETUP.md`](docs/SETUP.md) (≈30 minutes, one time).
+
+## Docs
+
+| Doc | What's in it |
+|---|---|
+| [PRD](docs/PRD.md) | Problem, goals, acceptance criteria |
+| [ARCHITECTURE](docs/ARCHITECTURE.md) | Components and data flow |
+| [DECISIONS](docs/DECISIONS.md) | ADRs: why Workers + D1, why Telegram, research findings |
+| [DATA_MODEL](docs/DATA_MODEL.md) | Tables and accounting rules |
+| [INGESTION](docs/INGESTION.md) | Parsers, deduplication, reconciliation |
+| [BUDGET_RULES](docs/BUDGET_RULES.md) | Salary cycle, outflow, safe-to-spend formulas |
+| [NOTIFICATIONS](docs/NOTIFICATIONS.md) | When and how you get pinged |
+| [SECURITY](docs/SECURITY.md) | Threat model, secrets, privacy |
+| [SETUP](docs/SETUP.md) | Deployment guide |
+| [IOS_SHORTCUTS](docs/IOS_SHORTCUTS.md) | Exact iPhone automation steps |
+| [OPERATIONS](docs/OPERATIONS.md) | Monitoring, backups, recovery |
+| [ROADMAP](docs/ROADMAP.md) | Phases and acceptance criteria |
