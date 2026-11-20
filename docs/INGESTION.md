@@ -21,5 +21,31 @@ Possible duplicates are **included** in totals until reviewed (budget errs on th
 ## Backfill
 `backfill('2026/10/01')` in Apps Script sends history with `live=false`: stored and deduplicated, never alerted.
 
-## Statements (Phase 2)
-Planned: upload → detect bank/period → preview → commit through the same `ingest()` with `source='statement'`. Password-protected PDFs decrypted in memory with a password you type per import (never stored).
+## Statement import (Phase 2 — built)
+**How:** send the file to the Telegram bot (or `POST /v1/import?filename=&account=` with `API_TOKEN`). You get a preview; nothing touches the ledger until you tap **Import**.
+
+**Formats:** CSV, TSV, semicolon/pipe-delimited, and the HTML-table ".xls" that Indian net banking often produces. Columns are found by header name (Date / Description·Narration·Particulars / Debit·Withdrawal + Credit·Deposit, or Amount with Dr/Cr). Value-date and balance columns are ignored. **Not yet:** PDF (incl. password-protected IDFC card statements), real `.xlsx`, binary Excel 97 — the bot says so and asks for CSV. These need a real sample before building.
+
+**Direction for a single Amount column** is decided once per file: explicit Dr/Cr → sign (minus = debit) → card statement (unmarked = debit) → otherwise the row is rejected rather than guessed.
+
+**Account:** detected from the preamble (bank name + "Account Number"/"Card Number" last 4). If unclear, the bot asks with one button per known account.
+
+**Period:** the "Statement Period: … to …" line when present (never narrower than the rows), else the first/last row dates.
+
+**Reconciliation (per file):**
+1. Row identity = sha256(account, date, direction, amount, narration, reference, occurrence #). Two identical rows in one file stay two; the same rows in an overlapping re-upload are skipped ("already imported").
+2. Remaining rows are matched to existing transactions of that account (±3 days for posting dates) with **one-to-one assignment** across the whole file. Exact UPI/NEFT references win; merchant mismatch lowers confidence.
+3. High confidence → existing row becomes `confirmed`. Medium → new row + `possible_duplicate` review. No match → new `confirmed` row (a payment the live alerts missed; counted, never pinged).
+4. Live-only rows inside the statement period with no statement row → `not_in_statement` review (keep / remove).
+5. The plan is recomputed at commit, the job is claimed atomically (double taps are harmless), and rows are applied idempotently.
+6. Commits run in chunks that fit D1's per-request query limit (see DECISIONS ADR-007): the tap applies the first rows, the minute cron finishes, and the bot messages you when done. Via the API, call `/commit` again while it returns `done:false`.
+
+The decoded file is kept only until commit/cancel or 24 h, then deleted.
+
+## Replay
+After fixing a parser: `/replay` (or `POST /v1/replay`) re-parses stored `unparsed` messages. Recovered rows are recorded without live alerts.
+
+## Self-transfers
+When money leaves one of your savings accounts and the same amount lands in another within a day:
+- one leg already known to be a transfer (your name as payee) → both legs paired as `transfer` automatically;
+- otherwise (an unknown debit + a non-salary credit) → `possible_self_transfer` review: "Yes, my own transfer" / "No — real spending".

@@ -3,11 +3,22 @@ import type { CycleSummary } from "./budget";
 import type { Config } from "./config";
 import type { Db } from "./db";
 import { formatPaise } from "./money";
-import { sendTelegram, type FetchFn } from "./telegram";
+import { CATEGORY_MENU } from "./categorise";
+import { sendTelegram, type FetchFn, type Keyboard } from "./telegram";
 import type { Direction, Kind } from "./types";
 
 export interface AlertTxn { id: string; kind: Kind; direction: Direction; amountPaise: number; merchant: string | null; category: string; needsReview: boolean }
-export interface Alert { level: "quiet" | "loud"; text: string }
+export interface Alert { level: "quiet" | "loud"; text: string; buttons?: Keyboard }
+
+/** Category picker for a transaction, two buttons per row. */
+export function categoryKeyboard(txnId: string): Keyboard {
+  const kb: Keyboard = [];
+  CATEGORY_MENU.forEach((c, i) => {
+    if (i % 2 === 0) kb.push([]);
+    kb[kb.length - 1]!.push({ text: c.label, data: `c:${txnId}:${i}` });
+  });
+  return kb;
+}
 
 /**
  * Before the limit: quiet line per payment, loud when a threshold is crossed.
@@ -25,18 +36,19 @@ export function buildTxnAlert(t: AlertTxn, s: CycleSummary, cfg: Config): Alert 
     return { level: "quiet", text: `↩️ ${formatPaise(t.amountPaise)} refund · ${where}\nCycle spend now ${formatPaise(after)} / ${formatPaise(limit)}.${flag}` };
   }
   const head = `${formatPaise(t.amountPaise)} · ${where} (${t.category})`;
+  const buttons: Keyboard = t.category === "Uncategorised" ? categoryKeyboard(t.id) : [[{ text: "✏️ Change category", data: `e:${t.id}` }]];
   const totals = `Cycle spend: ${formatPaise(after)} / ${formatPaise(limit)}`;
   if (after > limit) {
-    return { level: "loud", text: `🔴 ${head}\n${totals}\nYou're ${formatPaise(after - limit)} over your plan, ${s.daysLeft} day(s) before salary.${flag}` };
+    return { level: "loud", text: `🔴 ${head}\n${totals}\nYou're ${formatPaise(after - limit)} over your plan, ${s.daysLeft} day(s) before salary.${flag}`, buttons };
   }
   const crossed = cfg.thresholds.filter((th) => before < th * limit && after >= th * limit).pop();
   const left = `${formatPaise(s.remainingPaise)} left · ~${formatPaise(s.dailyAllowancePaise)}/day for ${s.daysLeft} day(s)`;
   const pace = s.projectedPaise !== null && s.projectedPaise > limit
     ? `\nAt this pace you'd end the cycle near ${formatPaise(s.projectedPaise)} (estimate).` : "";
   if (crossed !== undefined) {
-    return { level: "loud", text: `🟠 ${Math.round(crossed * 100)}% of plan used\n${head}\n${totals}\n${left}${pace}${flag}` };
+    return { level: "loud", text: `🟠 ${Math.round(crossed * 100)}% of plan used\n${head}\n${totals}\n${left}${pace}${flag}`, buttons };
   }
-  return { level: "quiet", text: `${head}\n${left}${pace}${flag}` };
+  return { level: "quiet", text: `${head}\n${left}${pace}${flag}`, buttons };
 }
 
 export interface NotifyDeps { db: Db; fetchFn: FetchFn; token?: string; chatId?: string; now: () => Date; newId: () => string }
@@ -45,8 +57,8 @@ export interface NotifyDeps { db: Db; fetchFn: FetchFn; token?: string; chatId?:
 export async function notifyOnce(d: NotifyDeps, key: string, kind: string, alert: Alert, txnId: string | null = null): Promise<"sent" | "duplicate" | "failed" | "skipped"> {
   const id = d.newId();
   const ins = await d.db.run(
-    `INSERT INTO notification_events (id, dedupe_key, transaction_id, kind, level, text, status, created_at) VALUES (?,?,?,?,?,?,'pending',?)
-     ON CONFLICT(dedupe_key) DO NOTHING`, id, key, txnId, kind, alert.level, alert.text, d.now().toISOString());
+    `INSERT INTO notification_events (id, dedupe_key, transaction_id, kind, level, text, markup, status, created_at) VALUES (?,?,?,?,?,?,?,'pending',?)
+     ON CONFLICT(dedupe_key) DO NOTHING`, id, key, txnId, kind, alert.level, alert.text, alert.buttons ? JSON.stringify(alert.buttons) : null, d.now().toISOString());
   if (ins.changes === 0) return "duplicate";
   return deliver(d, id, alert);
 }
@@ -56,7 +68,7 @@ async function deliver(d: NotifyDeps, id: string, alert: Alert): Promise<"sent" 
     await d.db.run("UPDATE notification_events SET status='skipped', last_error='telegram_not_configured' WHERE id=?", id);
     return "skipped";
   }
-  const r = await sendTelegram(d.fetchFn, d.token, d.chatId, alert.text, alert.level === "quiet");
+  const r = await sendTelegram(d.fetchFn, d.token, d.chatId, alert.text, alert.level === "quiet", alert.buttons);
   const nowIso = d.now().toISOString();
   if (r.ok) {
     await d.db.run("UPDATE notification_events SET status='sent', attempts=attempts+1, sent_at=?, last_error=NULL WHERE id=?", nowIso, id);
@@ -73,9 +85,9 @@ async function deliver(d: NotifyDeps, id: string, alert: Alert): Promise<"sent" 
 /** Cron: retry failed deliveries (max 5 attempts, only for alerts younger than 24h). */
 export async function retryFailed(d: NotifyDeps): Promise<number> {
   const since = new Date(d.now().getTime() - 86_400_000).toISOString();
-  const rows = await d.db.all<{ id: string; level: "quiet" | "loud"; text: string }>(
-    "SELECT id, level, text FROM notification_events WHERE status='failed' AND attempts < 5 AND created_at >= ? ORDER BY created_at LIMIT 20", since);
+  const rows = await d.db.all<{ id: string; level: "quiet" | "loud"; text: string; markup: string | null }>(
+    "SELECT id, level, text, markup FROM notification_events WHERE status='failed' AND attempts < 5 AND created_at >= ? ORDER BY created_at LIMIT 5", since);
   let sent = 0;
-  for (const r of rows) if ((await deliver(d, r.id, { level: r.level, text: r.text })) === "sent") sent++;
+  for (const r of rows) if ((await deliver(d, r.id, { level: r.level, text: r.text, buttons: r.markup ? JSON.parse(r.markup) : undefined })) === "sent") sent++;
   return sent;
 }

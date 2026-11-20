@@ -41,7 +41,8 @@ export function scoreMatch(inc: Incoming, cand: Candidate, dateWindowDays: numbe
   const a = tokens(inc.merchant), b = tokens(cand.merchant);
   if (a.size && b.size) {
     const overlap = [...a].some((t) => b.has(t) || [...b].some((u) => u.startsWith(t) || t.startsWith(u)));
-    score += overlap ? 0.2 : -0.3;
+    // A mismatch lowers confidence but still surfaces same-amount neighbours for review rather than silently double counting.
+    score += overlap ? 0.2 : -0.1;
   }
   if (score >= 0.8) return { candidateId: cand.id, score, confidence: "high" };
   if (score >= 0.6) return { candidateId: cand.id, score, confidence: "medium" };

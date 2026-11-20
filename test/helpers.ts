@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { createRequire } from "node:module";
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
 import type { Db } from "../src/db";
@@ -6,7 +6,8 @@ import { DEFAULT_CONFIG, type Config } from "../src/config";
 
 export function makeDb(): Db {
   const sql = new DatabaseSync(":memory:");
-  sql.exec(readFileSync(`${import.meta.dirname}/../migrations/0001_init.sql`, "utf8"));
+  const dir = `${import.meta.dirname}/../migrations`;
+  for (const f of readdirSync(dir).filter((x) => x.endsWith(".sql")).sort()) sql.exec(readFileSync(`${dir}/${f}`, "utf8"));
   const norm = (ps: unknown[]) => ps.map((p) => (p === undefined ? null : p)) as (string | number | null)[];
   return {
     async run(q, ...ps) { return { changes: Number(sql.prepare(q).run(...norm(ps)).changes) }; },
@@ -50,5 +51,20 @@ export const sbiDebitOld = (amt: string, to: string, ref: string, date = "19Nov2
   `Dear SBI UPI User, ur A/cX0003 debited by Rs${amt} on ${date} transfer to ${to} Ref No ${ref}. If not done by u, fwd this SMS to 9000000000 -SBI`;
 export const sbiCredit = (amt: string, ref: string, date = "19Nov26") =>
   `Dear SBI UPI User, ur A/cX0003 credited by Rs${amt} on ${date} by (Ref no ${ref})`;
-export const idfcSavingsSms = (dir: "debited" | "credited", amt: string, rest: string) =>
-  `Your A/C XXXXXXX0002 is ${dir} with INR ${amt} on 01/12/26 ${rest}. Avl Bal INR 1,00,000.00 - IDFC FIRST Bank`;
+export const idfcSavingsSms = (dir: "debited" | "credited", amt: string, rest: string, date = "01/12/26") =>
+  `Your A/C XXXXXXX0002 is ${dir} with INR ${amt} on ${date} ${rest}. Avl Bal INR 1,00,000.00 - IDFC FIRST Bank`;
+
+// Synthetic, SBI-like export: preamble, then the table, then a footer.
+export const SBI_CSV = [
+  "Account Name :,TEST USER",
+  "Account Number :,_00000000003",
+  "Branch :,MOCK BRANCH",
+  "State Bank of India",
+  "",
+  "Txn Date,Value Date,Description,Ref No./Cheque No.,Debit,Credit,Balance",
+  '18 Nov 2026,18 Nov 2026,TO TRANSFER-UPI/DR/512345678901/CHAI POINT/YESB/x@ybl/UPI--,,20.00,,"10,000.00"',
+  '19 Nov 2026,19 Nov 2026,"TO TRANSFER-UPI/DR/512345678920/MOCK MART/HDFC/y@okhdfc/UPI--",,"1,250.50",,"8,749.50"',
+  "19 Nov 2026,19 Nov 2026,BY TRANSFER-UPI/CR/512345678921/FRIEND NAME/SBIN/z@oksbi/UPI--,,,500.00,9249.50",
+  "20 Nov 2026,20 Nov 2026,MALFORMED ROW,,abc,,",
+  "Statement Summary,,,,,,",
+].join("\n");

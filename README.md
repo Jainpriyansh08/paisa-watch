@@ -5,13 +5,13 @@ A private, single-user money system. It captures every payment from your IDFC FI
 ```
 IDFC card emails ─► Gmail ─► Apps Script poller (5 min, HMAC-signed) ─┐
 SBI + IDFC SMS ─► iPhone Shortcuts automation (bearer token) ─────────┼─► Cloudflare Worker ─► D1 (SQLite) ledger
-Telegram commands ◄──────────────────────────────────────────────────┘          │
+Telegram commands, statement files, buttons ◄──────────────────────────────────────────────────┘          │
                                                                                 └─► Telegram alerts, 10 PM digest
 ```
 
 | | |
 |---|---|
-| Status | **Phase 1 built and tested locally — not yet deployed.** See [`PROGRESS.md`](PROGRESS.md). |
+| Status | **Phases 1–2 built and tested locally — not yet deployed.** See [`PROGRESS.md`](PROGRESS.md). |
 | Cost | ₹0/month (Cloudflare Workers + D1 free tier, Telegram, Apps Script). |
 | Stack | TypeScript Worker, D1, Apps Script, iOS Shortcuts, Telegram Bot API. |
 
@@ -19,7 +19,7 @@ Telegram commands ◄───────────────────�
 
 ```bash
 npm install
-npm test            # 59 deterministic tests, synthetic data only
+npm test            # 86 deterministic tests, synthetic data only
 npm run typecheck
 ```
 

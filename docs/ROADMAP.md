@@ -19,9 +19,16 @@ Design doc, research, ADRs, data model.
 - [ ] **Real SMS samples** → confirm SBI + IDFC savings parsers
 **Acceptance:** a ₹1 card purchase and a ₹1 UPI payment each produce exactly one ledger row and one Telegram ping; re-sending either produces none.
 
-## Phase 2 — Financial accuracy
-Statement import (SBI XLS/CSV, IDFC card + savings PDF with per-import password), preview + commit, one-to-one statement reconciliation, missed-alert report, merge/unmerge/approve/reject, category corrections that create rules (Telegram inline buttons), parser replay over `raw_events`, self-transfer pairing across accounts.
-**Acceptance:** uploading an overlapping statement twice changes no totals; every alert-backed row shows `confirmed`.
+## Phase 2 — Financial accuracy ✅ built (CSV/XLS) · ⏳ PDF
+- [x] Statement import via Telegram document or API: CSV/TSV/HTML-xls, header auto-mapping, account + period detection, malformed-row report
+- [x] Preview → Import/Cancel; atomic claim; idempotent rows; 24 h expiry
+- [x] One-to-one reconciliation; confirm alert rows; add missed rows silently; `not_in_statement` review
+- [x] Review actions: merge / unmerge (API) / keep / remove; category picker; "always" rules with back-fill
+- [x] Self-transfer pairing (automatic when certain, review when not)
+- [x] Parser replay (`/replay`, `POST /v1/replay`)
+- [ ] PDF statements (IDFC card PDF is password-protected) — needs a real sample
+- [ ] `.xlsx` — only if your bank can't export CSV
+**Acceptance:** uploading an overlapping statement twice changes no totals; every alert-backed row shows `confirmed`. ✔ in tests and on local D1.
 
 ## Phase 3 — Budgets and behaviour
 Actual-salary cycle start, category limits, Safe-to-Spend with obligations, recurring payment detection (rent/EMI/subscriptions), weekly + cycle reviews with three concrete actions, `/afford`, optional 24-hour pause nudge, SMS expected-frequency staleness, evaluate Pushover for over-limit.

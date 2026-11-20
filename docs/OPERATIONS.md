@@ -7,10 +7,16 @@ Telegram `/status`: ✅ ok · ⚠️ stale · ❌ error · ⚪ never seen, per s
 - **SMS** has no heartbeat: silence can mean no payments *or* a broken Shortcut. Check `last event` against your own activity; Phase 3 adds an "expected frequency" check.
 - **Telegram failures** are recorded per alert and retried every 10 minutes.
 
+## Self-healing
+- **Half-processed messages** (a request died after storing a message but before writing the ledger) are re-applied by the 10-minute maintenance job, so a payment can't get stuck behind the "already seen" check.
+- **Interrupted statement imports** stay `committing` and are resumed by the minute cron.
+
 ## Common fixes
 | Symptom | Fix |
 |---|---|
-| `unparsed` count rising | A bank changed wording. Query `SELECT body FROM raw_events WHERE status='unparsed'`, add a fixture + parser fix, deploy, then replay (Phase 2 adds a replay command). |
+| `unparsed` count rising | A bank changed wording. Query `SELECT body FROM raw_events WHERE status='unparsed'`, add a fixture + parser fix, deploy, then `/replay`. |
+| Statement preview says "can't find the transaction table" | Header row not recognised — send the first 10 lines (redacted) so the column names can be added. |
+| Merged the wrong rows | `POST /v1/transactions/<voided id>/unmerge` (Bearer `API_TOKEN`). |
 | Gmail stale | Apps Script → Executions: check errors; re-run `setup()`. |
 | No Telegram replies | Re-run `setWebhook`; check `TELEGRAM_CHAT_ID`. |
 

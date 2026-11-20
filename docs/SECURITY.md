@@ -9,13 +9,15 @@ Bank passwords, UPI PINs, card numbers/CVV, OTPs. Access is read-only: Gmail sco
 | `POST /v1/ingest/gmail` | HMAC-SHA256 over `timestamp.body`, ±5 min | Replays inside the window are harmless (idempotent). |
 | `POST /v1/ingest/sms` | Bearer token (≥24 chars, constant-time compare) | iOS Shortcuts cannot compute HMACs, so a long random token + rate limit (30/min) + idempotency. Rotate if the phone is lost. |
 | `POST /v1/telegram` | Telegram `secret_token` header | Replies only to your chat id; strangers are ignored. |
-| `GET /v1/summary`, `/v1/export` | Bearer `API_TOKEN` | Private API for the future dashboard. |
+| `GET /v1/summary`, `/v1/export`, `POST /v1/import…`, `/v1/replay`, `/v1/transactions/:id/unmerge` | Bearer `API_TOKEN` | Private API (future dashboard). Uploads capped at 2 MB. |
 | `GET /v1/health` | none | Returns `{ok:true}` only. |
 
 The Worker refuses requests if a secret is missing or shorter than 24 characters. Secrets live in Cloudflare secrets and Apps Script *Script properties*, never in git (`.dev.vars` is git-ignored).
 
 ## Data stored
 Last-4 account masks, merchant names, amounts, dates, raw alert text (for parser replay; bodies pruned after `RAW_RETENTION_DAYS`, default 400).
+
+Statements: the decoded file text is stored in `import_jobs.content` only until you import/cancel (or 24 h), then set to NULL. Files sent to the bot also live in your Telegram chat history — delete the message afterwards if you prefer.
 
 ## Third parties
 | Party | Sees |

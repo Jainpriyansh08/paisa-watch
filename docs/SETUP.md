@@ -13,6 +13,8 @@ npx wrangler secret put GMAIL_HMAC_SECRET
 npx wrangler secret put API_TOKEN
 npx wrangler secret put TELEGRAM_WEBHOOK_SECRET
 npm run deploy                               # prints https://paisa-watch.<you>.workers.dev
+# Optional: on Workers Paid ($5/mo) statements import in one tap instead of a few rows/minute:
+#   set D1_QUERY_BUDGET = "900" under [vars] in wrangler.toml and deploy again
 curl https://paisa-watch.<you>.workers.dev/v1/health   # {"ok":true}
 ```
 
@@ -50,5 +52,10 @@ Follow [IOS_SHORTCUTS.md](IOS_SHORTCUTS.md). Then make a ₹1 UPI payment and ch
 ## 6. Make alerts noticeable
 Telegram → the bot chat → Notifications → choose a distinct sound. iOS Settings → Focus → each Focus → Apps → allow Telegram (or the bot chat won't break through). Silent mode still silences sounds — that's iOS.
 
-## 7. Send parser samples (important)
+## 7. Monthly: send your statements
+- **SBI:** net banking → Account Statement → choose the period → download as **Excel/CSV** (not PDF) → send the file to your bot → check the preview → **Import**.
+- **IDFC FIRST savings:** net banking/app → Statements → download **CSV/Excel** → send to the bot.
+- **IDFC FIRST credit card:** only a password-protected PDF today → not supported yet. Card alerts from Gmail still cover it; send one sample (redacted) so PDF support can be built.
+
+## 8. Send parser samples (important)
 Copy 3–5 recent SBI SMS and 3–5 IDFC savings SMS (debit and credit), **replace account digits and names**, and add them to `test/helpers.ts` fixtures, or paste them to Claude. The IDFC savings parser is a guess until then.

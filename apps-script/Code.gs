@@ -13,7 +13,7 @@
  */
 
 var QUERY = 'from:(noreply@idfcfirstbank.com OR transaction.alerts@idfcfirstbank.com)';
-var MAX_PER_REQUEST = 50;
+var MAX_PER_REQUEST = 2; // each alert can cost ~20 database queries; the Worker accepts 2 per request
 
 function props_() { return PropertiesService.getScriptProperties(); }
 
@@ -47,13 +47,16 @@ function poll() {
  * Example: backfill('2026/10/01') then run again until it logs "done".
  */
 function backfill(afterDate) {
+  var PAGE = 20; // threads per run; messages are then sent MAX_PER_REQUEST at a time
   var start = Number(props_().getProperty('BACKFILL_OFFSET') || '0');
-  var batch = collect_(QUERY + ' after:' + afterDate, start, MAX_PER_REQUEST);
-  if (!batch.length) { props_().deleteProperty('BACKFILL_OFFSET'); Logger.log('done'); return; }
-  var res = send_({ live: false, messages: batch });
-  if (!res.ok) throw new Error('Backfill failed: ' + res.code + ' ' + res.text);
-  props_().setProperty('BACKFILL_OFFSET', String(start + MAX_PER_REQUEST));
-  Logger.log('sent ' + batch.length + ' messages from offset ' + start + ' — run again to continue');
+  var msgs = collect_(QUERY + ' after:' + afterDate, start, PAGE);
+  if (!msgs.length) { props_().deleteProperty('BACKFILL_OFFSET'); Logger.log('done'); return; }
+  for (var i = 0; i < msgs.length; i += MAX_PER_REQUEST) {
+    var res = send_({ live: false, messages: msgs.slice(i, i + MAX_PER_REQUEST) });
+    if (!res.ok) throw new Error('Backfill failed at offset ' + start + ': ' + res.code + ' ' + res.text + ' — run again to resume');
+  }
+  props_().setProperty('BACKFILL_OFFSET', String(start + PAGE));
+  Logger.log('sent ' + msgs.length + ' messages from thread offset ' + start + ' — run again to continue');
 }
 
 function collect_(query, start, max) {

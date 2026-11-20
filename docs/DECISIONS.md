@@ -29,6 +29,15 @@ Categorisation is deterministic rules + your corrections. An LLM may later sugge
 ## ADR-006 — Money in integer paise; dates in IST
 No floats anywhere. Transaction time is stored only when the source states it (IDFC card emails don't).
 
+## ADR-007 — Stay inside D1's per-request query limit
+**Fact (Cloudflare docs, verified Nov 2026):** 50 D1 queries per Worker invocation on Free, 1,000 on Workers Paid.
+**Measured:** SMS ingest + alert ≈ 19 queries; a Gmail alert ≈ 20; a statement row ≈ 7 (12 worst case).
+**Decision:** every request is designed and tested to stay ≤ 45 (`test/budget.test.ts`):
+- Gmail poller sends ≤ 2 alerts per request (Worker rejects more with 413).
+- Statement commits run in **chunks**: the Import tap applies what fits, a once-a-minute cron continues, and you get a message when it finishes. Each chunk re-plans from the database, so a crash resumes without duplicates. Free plan ≈ 3–4 rows/minute (a 60-row statement ≈ 18 min); on Workers Paid ($5/month) set `D1_QUERY_BUDGET=900` and typical statements finish in one tap.
+- Maintenance work (retries, orphan recovery, replay) is capped per run.
+Batches are counted per statement (conservative; whether D1 counts a batch as one query isn't documented).
+
 ## Research notes (Nov 2026)
 - Open-source references reviewed: **finos-public** (Python/FastAPI, "all rights reserved", 2 commits), **MoneyTracker/Spendwise** (Next.js/Prisma, no licence; Gmail message-id idempotency, rules → LLM → review), **personal-finance** (local-first SQLCipher; derives PDF passwords from profile — avoided). None licensed for reuse and none parse IDFC; patterns only, no code copied.
 - Fold, Axio, INDmoney, Fi: AA-based aggregation dashboards; none enforce a personal hard limit with per-payment over-limit pings. Fold's site could not be fetched from this environment — not assessed in detail.

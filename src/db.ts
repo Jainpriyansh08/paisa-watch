@@ -38,3 +38,20 @@ export function d1Db(d1: D1Database): Db {
 export function isUniqueViolation(e: unknown): boolean {
   return /UNIQUE constraint failed/i.test(String((e as Error)?.message ?? e));
 }
+
+/**
+ * Cloudflare D1 allows 50 queries per Worker invocation on the Free plan (1,000 on Paid).
+ * Long jobs count their queries and stop at a safe point instead of failing halfway.
+ */
+export function counted(db: Db): { db: Db; used: () => number } {
+  let n = 0;
+  return {
+    used: () => n,
+    db: {
+      run: (sql, ...p) => { n++; return db.run(sql, ...p); },
+      all: (sql, ...p) => { n++; return db.all(sql, ...p); },
+      first: (sql, ...p) => { n++; return db.first(sql, ...p); },
+      batch: (stmts) => { n += stmts.length; return db.batch(stmts); }, // conservatively count each statement
+    },
+  };
+}

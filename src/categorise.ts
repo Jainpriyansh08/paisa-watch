@@ -91,3 +91,22 @@ export function categorise(merchant: string | null, kind: Kind, cfg: Config, use
 export async function loadUserRules(db: Db): Promise<Rule[]> {
   return db.all<Rule>("SELECT pattern, bucket, category, kind, priority FROM category_rules");
 }
+
+/** One-tap choices offered in Telegram. Index is part of callback data — append only, never reorder. */
+export const CATEGORY_MENU: Array<{ label: string; bucket: Bucket; category: string; kind?: Kind }> = [
+  { label: "🛒 Groceries", bucket: "needs", category: "Groceries" },
+  { label: "🍽 Eating out", bucket: "wants", category: "Eating out" },
+  { label: "🛵 Food delivery", bucket: "wants", category: "Food delivery" },
+  { label: "☕ Coffee", bucket: "wants", category: "Coffee" },
+  { label: "🛍 Shopping", bucket: "wants", category: "Shopping" },
+  { label: "🚕 Transport", bucket: "needs", category: "Transport" },
+  { label: "💡 Bills", bucket: "fixed", category: "Utilities" },
+  { label: "💊 Health", bucket: "needs", category: "Healthcare" },
+  { label: "🎬 Fun", bucket: "wants", category: "Entertainment" },
+  { label: "🎁 Gifts/people", bucket: "wants", category: "Gifts & people" },
+  { label: "🏠 Rent", bucket: "fixed", category: "Rent" },
+  { label: "↔️ My own transfer", bucket: "transfer", category: "Own-account transfer", kind: "transfer" },
+];
+
+/** Gateway or bank names that hide the real merchant: never turn these into "always" rules. */
+export const GENERIC_MERCHANTS = /^(ICICI|HDFC|AXIS|SBI|BANK|PAYU|RAZORPAY|CASHFREE|PAYTM|BILLDESK|CCAVENUE|PHONEPE|GPAY|GOOGLE PAY|UPI)\b/i;

@@ -19,4 +19,10 @@ Rules:
 
 iOS reality: "loud" means a normal Telegram notification with sound. It does **not** bypass Focus or silent mode. To make it effective, allow the Telegram bot chat in your Focus settings and give it a distinct sound — see SETUP step 6.
 
+## Buttons (Phase 2)
+- Every spend alert has **✏️ Change category**; uncategorised alerts show the picker directly. After choosing, **Always for <merchant>** creates a rule (applied to earlier uncategorised payments from that merchant too). Payment gateways (ICICI, Razorpay, PayU…) never become rules.
+- `/review` sends each open item with actions: merge / keep both, keep / remove, confirm own transfer, or the category picker.
+- Statement previews carry **Import / Cancel**.
+- Only your chat id can press buttons; others are ignored. Every change is in `audit_log`.
+
 Phase 3 additions: weekly review, cycle-close review, category thresholds, optional 24-hour pause nudge for large discretionary purchases, affordability check (`/afford 5000`).

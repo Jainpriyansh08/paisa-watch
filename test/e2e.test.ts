@@ -167,7 +167,7 @@ describe("Phase 1 scenarios", () => {
     await gmail(F.idfcSpend("511.00", "ICICI"));
     expect((await txns())[0]).toMatchObject({ category: "Uncategorised" });
     await tg("/review");
-    expect(sent.at(-1)!.text).toContain("uncategorised");
+    expect(sent.at(-1)!.text).toContain("What was this?");
   });
 
   it("30: investment purchase reduces cash but is not consumption", async () => {

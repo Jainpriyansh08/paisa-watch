@@ -1,12 +1,14 @@
 import { bearerOk, safeEqual, sha256Hex, verifySigned } from "./auth";
-import { cycleSummary, type CycleSummary } from "./budget";
+import { handleTelegram, importDoneText, queryBudget, todayText, type TgUpdate } from "./bot";
+import { cycleSummary } from "./budget";
 import { loadConfig, type Config } from "./config";
 import type { Db } from "./db";
 import { sourceStatuses, touchSource } from "./health";
-import { ingest, type Outcome } from "./ingest";
-import { formatPaise } from "./money";
+import { cancelJob, commitJob, committingJobs, createImport, setImportAccount } from "./importer";
+import { ingest, type Deps, type Outcome } from "./ingest";
 import { buildTxnAlert, notifyOnce, retryFailed, type NotifyDeps } from "./notify";
-import { sendTelegram, type FetchFn } from "./telegram";
+import { recoverOrphans, replayUnparsed, unmerge } from "./review";
+import type { FetchFn } from "./telegram";
 import { istDate } from "./time";
 import type { Direction, Kind, RawInput } from "./types";
 
@@ -18,7 +20,12 @@ export interface Env {
   GMAIL_HMAC_SECRET?: string;
   API_TOKEN?: string;
   RAW_RETENTION_DAYS?: string;
+  /** D1 queries one request may use: 45 fits the Free plan's 50; on Workers Paid (1,000) set ~900. */
+  D1_QUERY_BUDGET?: string;
 }
+
+/** Each Gmail alert costs up to ~20 D1 queries; keep a request within the Free plan's 50. */
+export const MAX_GMAIL_PER_REQUEST = 2;
 
 export interface AppDeps { db: Db; env: Env; fetchFn: FetchFn; now: () => Date; newId: () => string }
 
@@ -28,6 +35,7 @@ const json = (data: unknown, status = 200) =>
 function notifyDeps(d: AppDeps): NotifyDeps {
   return { db: d.db, fetchFn: d.fetchFn, token: d.env.TELEGRAM_BOT_TOKEN, chatId: d.env.TELEGRAM_CHAT_ID, now: d.now, newId: d.newId };
 }
+const ingestDeps = (d: AppDeps, cfg: Config): Deps => ({ db: d.db, cfg, now: d.now, newId: d.newId });
 
 /** After a new canonical transaction is created from a live source, send exactly one alert. */
 async function alertFor(d: AppDeps, cfg: Config, o: Outcome): Promise<void> {
@@ -44,7 +52,7 @@ async function alertFor(d: AppDeps, cfg: Config, o: Outcome): Promise<void> {
 }
 
 async function processRaw(d: AppDeps, cfg: Config, raw: RawInput): Promise<Outcome> {
-  const o = await ingest(raw, { db: d.db, cfg, now: d.now, newId: d.newId });
+  const o = await ingest(raw, ingestDeps(d, cfg));
   await alertFor(d, cfg, o);
   return o;
 }
@@ -65,7 +73,8 @@ export async function handle(req: Request, d: AppDeps): Promise<Response> {
       return json({ error: "unauthorized" }, 401);
     }
     const payload = JSON.parse(body) as { messages: GmailMsg[]; live?: boolean };
-    if (!Array.isArray(payload.messages) || payload.messages.length > 100) return json({ error: "bad_request" }, 400);
+    if (!Array.isArray(payload.messages)) return json({ error: "bad_request" }, 400);
+    if (payload.messages.length > MAX_GMAIL_PER_REQUEST) return json({ error: "too_many_messages", max: MAX_GMAIL_PER_REQUEST }, 413);
     const cfg = await loadConfig(d.db);
     const counts: Record<string, number> = {};
     let failed = 0;
@@ -105,118 +114,84 @@ export async function handle(req: Request, d: AppDeps): Promise<Response> {
   if (req.method === "POST" && path === "/v1/telegram") {
     const secret = d.env.TELEGRAM_WEBHOOK_SECRET;
     if (!secret || !safeEqual(req.headers.get("x-telegram-bot-api-secret-token") ?? "", secret)) return json({ error: "unauthorized" }, 401);
-    const update = (await req.json().catch(() => null)) as { message?: { chat?: { id?: number }; text?: string } } | null;
-    const chatId = String(update?.message?.chat?.id ?? "");
-    const text = update?.message?.text?.trim() ?? "";
-    if (!chatId || !text.startsWith("/")) return json({ ok: true });
-    if (!d.env.TELEGRAM_CHAT_ID) {
-      // Setup mode: tell the owner their chat id so it can be configured. Nothing else is answered.
-      if (text.startsWith("/whoami") && d.env.TELEGRAM_BOT_TOKEN) await sendTelegram(d.fetchFn, d.env.TELEGRAM_BOT_TOKEN, chatId, `Your chat id: ${chatId}`, false);
-      return json({ ok: true });
-    }
-    if (chatId !== d.env.TELEGRAM_CHAT_ID) return json({ ok: true }); // ignore strangers silently
-    const reply = await command(d, text.split(/\s+/)[0]!.split("@")[0]!.toLowerCase());
-    if (d.env.TELEGRAM_BOT_TOKEN) await sendTelegram(d.fetchFn, d.env.TELEGRAM_BOT_TOKEN, chatId, reply, false);
-    return json({ ok: true });
+    const update = (await req.json().catch(() => null)) as TgUpdate | null;
+    if (update) await handleTelegram(d, update);
+    return json({ ok: true }); // always 200 so Telegram doesn't redeliver
   }
 
-  // ---- Private read API (future dashboard) ----
-  if (req.method === "GET" && (path === "/v1/summary" || path === "/v1/export")) {
+  // ---- Private API (Bearer API_TOKEN) ----
+  if (path.startsWith("/v1/") && ["/v1/summary", "/v1/export", "/v1/import", "/v1/replay"].some((p) => path.startsWith(p)) || path.startsWith("/v1/transactions/")) {
     if (!bearerOk(req, d.env.API_TOKEN)) return json({ error: "unauthorized" }, 401);
     const cfg = await loadConfig(d.db);
-    if (path === "/v1/summary") {
+    const deps = ingestDeps(d, cfg);
+
+    if (req.method === "GET" && path === "/v1/summary") {
       return json({ summary: await cycleSummary(d.db, cfg, istDate(d.now())), sources: await sourceStatuses(d.db, cfg, d.now()) });
     }
-    const [transactions, sources, rules, accounts, settings] = await Promise.all([
-      d.db.all("SELECT * FROM transactions ORDER BY txn_date, first_seen_at"),
-      d.db.all("SELECT * FROM transaction_sources"),
-      d.db.all("SELECT * FROM category_rules"),
-      d.db.all("SELECT * FROM accounts"),
-      d.db.all("SELECT * FROM settings"),
-    ]);
-    return json({ exported_at: nowIso, accounts, transactions, transaction_sources: sources, category_rules: rules, settings });
+    if (req.method === "GET" && path === "/v1/export") {
+      const [transactions, sources, rules, accounts, settings, reviews, imports] = await Promise.all([
+        d.db.all("SELECT * FROM transactions ORDER BY txn_date, first_seen_at"),
+        d.db.all("SELECT * FROM transaction_sources"),
+        d.db.all("SELECT * FROM category_rules"),
+        d.db.all("SELECT * FROM accounts"),
+        d.db.all("SELECT * FROM settings"),
+        d.db.all("SELECT * FROM review_items"),
+        d.db.all("SELECT id, file_name, account_id, status, summary, created_at, committed_at FROM import_jobs"),
+      ]);
+      return json({ exported_at: nowIso, accounts, transactions, transaction_sources: sources, category_rules: rules, review_items: reviews, import_jobs: imports, settings });
+    }
+    // Statement import: POST raw file bytes → preview; then commit or cancel.
+    if (req.method === "POST" && path === "/v1/import") {
+      const bytes = new Uint8Array(await req.arrayBuffer());
+      if (bytes.length > 2 * 1024 * 1024) return json({ error: "file_too_large" }, 413);
+      return json(await createImport(deps, { bytes, fileName: url.searchParams.get("filename"), channel: "api", accountId: url.searchParams.get("account") ?? undefined }));
+    }
+    const job = /^\/v1\/import\/([\w-]+)\/(commit|cancel|account)$/.exec(path);
+    if (req.method === "POST" && job) {
+      if (job[2] === "commit") return json(await commitJob(deps, job[1]!, queryBudget(d))); // call again while done=false
+      if (job[2] === "cancel") return json({ ok: await cancelJob(deps, job[1]!) });
+      return json(await setImportAccount(deps, job[1]!, url.searchParams.get("account") ?? ""));
+    }
+    if (req.method === "POST" && path === "/v1/replay") return json(await replayUnparsed(deps));
+    const um = /^\/v1\/transactions\/([\w-]+)\/unmerge$/.exec(path);
+    if (req.method === "POST" && um) return json({ ok: await unmerge(deps, um[1]!) });
   }
 
   return json({ error: "not_found" }, 404);
 }
 
-function fmtSummary(s: CycleSummary): string {
-  const lines = [
-    `Salary cycle ${s.cycle.label}`,
-    `Spent: ${formatPaise(s.outflowPaise)} / ${formatPaise(s.limitPaise)}`,
-    s.remainingPaise >= 0
-      ? `Left: ${formatPaise(s.remainingPaise)} · ~${formatPaise(s.dailyAllowancePaise)}/day for ${s.daysLeft} day(s)`
-      : `Over plan by ${formatPaise(-s.remainingPaise)}`,
-  ];
-  if (s.projectedPaise !== null) lines.push(`Pace estimate for the cycle: ${formatPaise(s.projectedPaise)}`);
-  if (s.incomePaise) lines.push(`Income: ${formatPaise(s.incomePaise)}`);
-  if (s.investedPaise) lines.push(`Invested: ${formatPaise(s.investedPaise)}`);
-  const top = s.byCategory.filter((c) => c.paise > 0).slice(0, 6);
-  if (top.length) lines.push("", "Top categories:", ...top.map((c) => `• ${c.category}: ${formatPaise(c.paise)} (${c.count})`));
-  if (s.openReview) lines.push("", `${s.openReview} item(s) need review — /review`);
-  return lines.join("\n");
-}
-
-async function todayText(d: AppDeps, cfg: Config): Promise<string> {
-  const today = istDate(d.now());
-  const rows = await d.db.all<{ amount_paise: number; merchant: string | null; category: string; kind: Kind; direction: Direction }>(
-    "SELECT amount_paise, merchant, category, kind, direction FROM transactions WHERE txn_date = ? AND status != 'void' ORDER BY first_seen_at", today);
-  const spend = rows.filter((r) => (r.kind === "expense" || r.kind === "debt_payment") && r.direction === "debit");
-  const total = spend.reduce((a, r) => a + r.amount_paise, 0);
-  const s = await cycleSummary(d.db, cfg, today);
-  const items = spend.slice(-10).map((r) => `• ${formatPaise(r.amount_paise)} ${r.merchant ?? "?"} (${r.category})`);
-  return [`Today: ${formatPaise(total)} across ${spend.length} payment(s)`, ...items, "", fmtSummary(s)].join("\n");
-}
-
-async function statusText(d: AppDeps, cfg: Config): Promise<string> {
-  const st = await sourceStatuses(d.db, cfg, d.now());
-  const icon = { ok: "✅", stale: "⚠️", never: "⚪", error: "❌" } as const;
-  const ago = (iso: string | null) => (iso ? `${Math.round((d.now().getTime() - Date.parse(iso)) / 60000)} min ago` : "never");
-  const lines = st.map((s) => `${icon[s.state]} ${s.source}: last contact ${ago(s.lastSeenAt)}, last event ${ago(s.lastEventAt)}${s.lastError ? `\n   error: ${s.lastError.slice(0, 120)}` : ""}`);
-  const unparsed = await d.db.first<{ n: number }>("SELECT COUNT(*) AS n FROM raw_events WHERE status='unparsed'");
-  if (unparsed?.n) lines.push(`❓ ${unparsed.n} message(s) could not be parsed — parsers need updating.`);
-  lines.push("", "SMS has no heartbeat: silence can mean no payments or a broken Shortcut.");
-  return lines.join("\n");
-}
-
-async function reviewText(d: AppDeps): Promise<string> {
-  const rows = await d.db.all<{ reason: string; amount_paise: number; merchant: string | null; txn_date: string }>(
-    `SELECT r.reason, t.amount_paise, t.merchant, t.txn_date FROM review_items r JOIN transactions t ON t.id = r.transaction_id
-      WHERE r.status='open' ORDER BY t.txn_date DESC LIMIT 10`);
-  if (!rows.length) return "Nothing to review. 🎉";
-  return ["Needs review (latest 10):", ...rows.map((r) => `• ${r.txn_date} ${formatPaise(r.amount_paise)} ${r.merchant ?? "?"} — ${r.reason.replace(/_/g, " ")}`),
-    "", "Corrections from the dashboard arrive in Phase 2/4."].join("\n");
-}
-
-async function command(d: AppDeps, cmd: string): Promise<string> {
-  const cfg = await loadConfig(d.db);
-  switch (cmd) {
-    case "/today": return todayText(d, cfg);
-    case "/month": case "/left": return fmtSummary(await cycleSummary(d.db, cfg, istDate(d.now())));
-    case "/status": return statusText(d, cfg);
-    case "/review": return reviewText(d);
-    default: return "Commands: /today /month /left /review /status";
-  }
-}
-
-/** Every 10 minutes: retry failed alerts, flag a silent Gmail poller, prune old raw bodies. */
+/**
+ * "* * * * *": continue a statement import that is committing in chunks.
+ * "*\/10 * * * *": retry failed alerts, recover half-processed events, flag a silent Gmail poller, expire stale imports, prune.
+ * "30 16 * * *": 22:00 IST digest.
+ * Each schedule is its own invocation, so each gets its own D1 query budget.
+ */
 export async function cron(d: AppDeps, cronExpr: string): Promise<void> {
   const cfg = await loadConfig(d.db);
   const nd = notifyDeps(d);
   const now = d.now();
+  if (cronExpr === "* * * * *") {
+    const [job] = await committingJobs(ingestDeps(d, cfg));
+    if (!job) return;
+    const r = await commitJob(ingestDeps(d, cfg), job.id, queryBudget(d) - 4);
+    if (r.ok && r.done) await notifyOnce(nd, `import:${job.id}`, "import_done", { level: "quiet", text: importDoneText(r.summary) });
+    return;
+  }
   if (cronExpr === "30 16 * * *") {
-    // 22:00 IST daily digest
     const today = istDate(now);
     await notifyOnce(nd, `digest:${today}`, "digest", { level: "quiet", text: `🌙 Daily summary\n${await todayText(d, cfg)}` });
     return;
   }
   await retryFailed(nd);
+  await recoverOrphans(ingestDeps(d, cfg), 2);
   for (const s of await sourceStatuses(d.db, cfg, now)) {
     if (s.source === "gmail" && s.state === "stale") {
       await notifyOnce(nd, `stale:gmail:${istDate(now)}`, "stale_source", {
         level: "loud", text: `⚠️ Gmail sync hasn't checked in since ${s.lastSeenAt ?? "ever"}. Card spending may be missing from totals. Check the Apps Script triggers.` });
     }
   }
+  const dayAgo = new Date(now.getTime() - 86_400_000).toISOString();
+  await d.db.run("UPDATE import_jobs SET status='cancelled', content=NULL WHERE status IN ('needs_account','preview') AND created_at < ?", dayAgo);
   const days = Number(d.env.RAW_RETENTION_DAYS ?? "400");
   const cutoff = new Date(now.getTime() - days * 86_400_000).toISOString();
   await d.db.run("UPDATE raw_events SET body = NULL WHERE body IS NOT NULL AND received_at < ?", cutoff);

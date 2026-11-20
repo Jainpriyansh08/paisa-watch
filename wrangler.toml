@@ -3,9 +3,9 @@ main = "src/worker.ts"
 compatibility_date = "2025-01-01"
 workers_dev = true
 
-# 22:00 IST daily digest (16:30 UTC) + every-10-minute maintenance (retries, staleness checks, retention).
+# Every minute: continue chunked statement imports. Every 10 min: maintenance. 16:30 UTC = 22:00 IST digest.
 [triggers]
-crons = ["*/10 * * * *", "30 16 * * *"]
+crons = ["* * * * *", "*/10 * * * *", "30 16 * * *"]
 
 [[d1_databases]]
 binding = "DB"
@@ -15,6 +15,10 @@ migrations_dir = "migrations"
 
 [observability]
 enabled = true
+
+[vars]
+# 45 fits the Free plan's 50 D1 queries per invocation. On Workers Paid, set ~900 to import statements in one tap.
+D1_QUERY_BUDGET = "45"
 
 # Secrets (never in this file): wrangler secret put <NAME>
 #   TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, TELEGRAM_WEBHOOK_SECRET,
