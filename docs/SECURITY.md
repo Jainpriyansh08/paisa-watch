@@ -31,5 +31,13 @@ No AI provider receives data. Any future AI categorisation would send merchant n
 ## Rotation
 `openssl rand -hex 32` → `wrangler secret put NAME` → update the Shortcut / Script property. Telegram: `/revoke` in BotFather, then reset the webhook.
 
-## Known gaps (Phase 4)
-Dashboard authentication design (passkey or Cloudflare Access) not built yet. No at-rest encryption beyond Cloudflare's own.
+## Dashboard
+- Sign-in by one-time Telegram link → 30-day session (see DECISIONS ADR-010). Turn on **Telegram two-step verification**: the dashboard is as safe as your Telegram account.
+- `/api/*` requires the session cookie (`HttpOnly; Secure; SameSite=Strict`); changes also require the `X-PW` header.
+- Headers on every page/API response: strict CSP (no inline script/style, `frame-ancestors 'none'`), `nosniff`, `no-referrer`, HSTS, `X-Frame-Options: DENY`.
+- Merchant names and bank text are untrusted: the UI escapes every value; a browser test renders `<img onerror=…>` as plain text and checks nothing executes.
+- Removing a payment from totals needs explicit confirmation and is reversible (restore / undo merge); all edits are in `audit_log`.
+- More → "Sign out everywhere" revokes every session.
+
+## Known gaps
+No at-rest encryption beyond Cloudflare's own. The sign-in link appears in your Telegram chat history (single-use and expired after 10 minutes).

@@ -52,7 +52,12 @@ Follow [IOS_SHORTCUTS.md](IOS_SHORTCUTS.md). Then make a ₹1 UPI payment and ch
 ## 6. Make alerts noticeable
 Telegram → the bot chat → Notifications → choose a distinct sound. iOS Settings → Focus → each Focus → Apps → allow Telegram (or the bot chat won't break through). Silent mode still silences sounds — that's iOS.
 
-## 7. Set your plan (2 minutes, in Telegram)
+## 6b. Dashboard on your iPhone
+1. Send `/dashboard` to your bot → tap the link → **Sign in** (in Safari).
+2. Share → **Add to Home Screen**. It opens like an app.
+3. Turn on Telegram **two-step verification** (Settings → Privacy and Security) — the dashboard is as safe as your Telegram account.
+
+## 7. Set your plan (2 minutes, in Telegram or the dashboard's Plan tab)
 ```
 /limit 150000            total spending plan per salary cycle (bills + everyday)
 /bill Rent 40000 1       name as it appears on the payment, amount, day of month

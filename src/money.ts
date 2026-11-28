@@ -21,3 +21,9 @@ export function formatPaise(paise: number): string {
   const rem = abs % 100;
   return `${sign}₹${inr.format(rupees)}${rem ? "." + String(rem).padStart(2, "0") : ""}`;
 }
+
+/** 1 → "1st", 2 → "2nd", 11 → "11th", 22 → "22nd". */
+export function ordinal(n: number): string {
+  const v = n % 100;
+  return `${n}${v >= 11 && v <= 13 ? "th" : ["th", "st", "nd", "rd"][n % 10] ?? "th"}`;
+}

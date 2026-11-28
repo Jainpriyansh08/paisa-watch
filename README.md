@@ -6,26 +6,30 @@ A private, single-user money system. It captures every payment from your IDFC FI
 IDFC card emails ─► Gmail ─► Apps Script poller (5 min, HMAC-signed) ─┐
 SBI + IDFC SMS ─► iPhone Shortcuts automation (bearer token) ─────────┼─► Cloudflare Worker ─► D1 (SQLite) ledger
 Telegram commands, statement files, buttons ◄──────────────────────────────────────────────────┘          │
-                                                                                └─► Telegram alerts, 10 PM digest
+                                                                                ├─► Telegram alerts, digests, reviews
+                                                                                └─► Dashboard (installable web app, Telegram sign-in)
 ```
 
 | | |
 |---|---|
-| Status | **Phases 1–3 built and tested locally — not yet deployed.** See [`PROGRESS.md`](PROGRESS.md). |
+| Status | **Phases 1–4 built and tested locally — not yet deployed.** See [`PROGRESS.md`](PROGRESS.md). |
 | Cost | ₹0/month (Cloudflare Workers + D1 free tier, Telegram, Apps Script). |
 | Stack | TypeScript Worker, D1, Apps Script, iOS Shortcuts, Telegram Bot API. |
+
+## Dashboard
+Send `/dashboard` to the bot, tap the link, then Add to Home Screen. Home shows Safe to Spend and how it's calculated; Spending lets you search, fix and add payments; Plan edits your limit, caps and bills.
 
 ## Telegram commands
 
 | Daily | Reviews | Plan | Data |
 |---|---|---|---|
-| `/today` `/left` `/afford 2000` | `/week` `/cycle` `/plan` | `/limit 150000` `/buffer 5000` `/cap Food delivery 5000` `/caps` `/bills` `/bill Rent 40000 1` | `/review` `/import` `/status` `/replay` |
+| `/today` `/left` `/afford 2000` | `/week` `/cycle` `/plan` | `/limit 150000` `/buffer 5000` `/cap Food delivery 5000` `/caps` `/bills` `/bill Rent 40000 1` | `/review` `/import` `/status` `/replay` `/dashboard` |
 
 ## Quick start
 
 ```bash
 npm install
-npm test            # 107 deterministic tests, synthetic data only
+npm test            # 127 deterministic tests, synthetic data only
 npm run typecheck
 ```
 

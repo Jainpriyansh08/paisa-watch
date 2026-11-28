@@ -44,6 +44,12 @@ Cloudflare Free allows 5 cron triggers per account (limits page). This uses 4: e
 ## ADR-009 — Advice stays rule-based and product-neutral
 Reviews and `/plan` only re-present ledger numbers and rank fixed rules by rupee impact. They never recommend specific investment products. Investing guidance is limited to an order of priorities: clear revolving card balances and high-interest loans, then build an emergency fund, then invest, with a SEBI-registered adviser for product choices.
 
+## ADR-010 — Dashboard: PWA served by the Worker, Telegram magic-link sign-in
+- **App:** plain HTML/CSS/JS (no framework, no third-party code) packed into the Worker at build time (`scripts/build-web.mjs`), so one deploy ships everything and every response carries the same security headers. Installable to the iPhone home screen; the service worker caches only the shell — financial data is never cached.
+- **Sign-in:** a one-time link sent to the owner's Telegram chat (10-minute expiry, single use, 3 per 10 minutes). Opening it shows a "Sign in" button (POST), so link previews and scanners that open URLs can't burn or use it. Sessions last 30 days; only SHA-256 hashes of tokens and session ids are stored; "sign out everywhere" revokes all.
+- **Why not passwords/passkeys:** no secret to store or forget, and the owner already proves identity through Telegram for every alert. Trade-off: dashboard access is as strong as the Telegram account (enable Telegram two-step verification). Cloudflare Access can be added in front as a second lock without code changes.
+- **Request protection:** cookie `HttpOnly; Secure; SameSite=Strict`; every state change also requires an `X-PW: 1` header (cross-site forms can't set it); CSP `default-src 'self'` with no inline scripts or styles (bar widths are set through the DOM).
+
 ## Research notes (Nov 2026)
 - Open-source references reviewed: **finos-public** (Python/FastAPI, "all rights reserved", 2 commits), **MoneyTracker/Spendwise** (Next.js/Prisma, no licence; Gmail message-id idempotency, rules → LLM → review), **personal-finance** (local-first SQLCipher; derives PDF passwords from profile — avoided). None licensed for reuse and none parse IDFC; patterns only, no code copied.
 - Fold, Axio, INDmoney, Fi: AA-based aggregation dashboards; none enforce a personal hard limit with per-payment over-limit pings. Fold's site could not be fetched from this environment — not assessed in detail.

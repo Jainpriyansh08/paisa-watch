@@ -251,7 +251,7 @@ export async function commitJob(deps: Deps, jobId: string, queryBudget = 45): Pr
   const nowIso = d.now().toISOString();
   const flags = p.notInStatementIds.map((id) => stmt(
     `INSERT INTO review_items (id, transaction_id, reason, created_at)
-     SELECT ?, ?, 'not_in_statement', ? WHERE NOT EXISTS (SELECT 1 FROM review_items WHERE transaction_id = ? AND reason = 'not_in_statement' AND status = 'open')`,
+     SELECT ?, ?, 'not_in_statement', ? WHERE NOT EXISTS (SELECT 1 FROM review_items WHERE transaction_id = ? AND reason = 'not_in_statement')`,
     d.newId(), id, nowIso, id));
   const preview = await d.db.first<{ summary: string | null }>("SELECT summary FROM import_jobs WHERE id = ?", jobId);
   const summary: ImportSummary = { ...(preview?.summary ? JSON.parse(preview.summary) : p.summary), committed: counts };

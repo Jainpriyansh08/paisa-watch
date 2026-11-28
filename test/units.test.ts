@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatPaise, parseRupeesToPaise } from "../src/money";
+import { formatPaise, ordinal, parseRupeesToPaise } from "../src/money";
 import { parseBankDate } from "../src/time";
 import { cycleFor } from "../src/cycle";
 import { outflowEffect } from "../src/classify";
@@ -18,6 +18,9 @@ describe("money", () => {
   it("sums without float error", () => {
     const total = ["0.10", "0.20"].map(parseRupeesToPaise).reduce((a, b) => a + b, 0);
     expect(total).toBe(30);
+  });
+  it("ordinals", () => {
+    expect([1, 2, 3, 4, 11, 12, 13, 21, 22, 23, 30, 31].map(ordinal)).toEqual(["1st", "2nd", "3rd", "4th", "11th", "12th", "13th", "21st", "22nd", "23rd", "30th", "31st"]);
   });
   it("formats Indian grouping", () => {
     expect(formatPaise(15123500)).toBe("₹1,51,235");

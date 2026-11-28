@@ -8,7 +8,8 @@
 | Worker (`src/worker.ts`, `src/app.ts`) | Cloudflare Workers | Authenticates input, parses, deduplicates, classifies, categorises, stores, notifies. Serves Telegram webhook and a private JSON API. |
 | Ledger | Cloudflare D1 (SQLite) | Raw events, canonical transactions, provenance, rules, notifications, heartbeats, audit log. |
 | Cron (Worker) | Every minute · every 10 min · 22:00 IST | Continue chunked statement imports · retry failed alerts, recover half-processed messages, flag a silent Gmail poller, expire previews, prune old raw bodies · daily digest. |
-| Telegram bot | Telegram | Alerts and `/today /month /left /review /status`. |
+| Telegram bot | Telegram | Alerts, commands, buttons, statement uploads, `/dashboard` sign-in links. |
+| Dashboard (`web/`, `src/web.ts`) | Same Worker | Installable mobile web app: Home (Safe to Spend), Spending (search/filter/fix/add), Plan (limit, caps, bills), Review, More (import, status, export, sign-out). Session-authenticated `/api/*`. |
 
 ## Request flow (live payment)
 ```

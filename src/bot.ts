@@ -5,13 +5,15 @@ import { loadConfig, saveSetting, type Config } from "./config";
 import { sourceStatuses } from "./health";
 import { cancelJob, commitJob, createImport, setImportAccount, type CreateResult, type ImportSummary } from "./importer";
 import type { Deps } from "./ingest";
-import { formatPaise } from "./money";
+import { formatPaise, ordinal } from "./money";
 import { categoryKeyboard } from "./notify";
 import { confirmSelfTransfer, keepReview, mergeReview, replayUnparsed, ruleFromTxn, setCategory, voidReview } from "./review";
 import { downloadTelegramFile, markupOf, sendTelegram, tgCall, type Keyboard } from "./telegram";
-import { addObligation, obligationStatus, setObligationStatus, type ObligationKind } from "./obligations";
+import { addObligation, inferBillKind, setObligationStatus } from "./obligations";
+import { canonicalCategory, removeCap, setCap } from "./caps";
 import { affordText, cycleReviewText, parseAmountInput, planText, weeklyReviewText } from "./reviews";
 import { addDays, istDate } from "./time";
+import { sendLoginLink } from "./web";
 import type { Direction, Kind } from "./types";
 
 const MAX_STATEMENT_BYTES = 2 * 1024 * 1024;
@@ -78,6 +80,11 @@ export async function handleTelegram(d: AppDeps, update: TgUpdate): Promise<void
       await say(chatId, `Re-parsed ${r.examined} stored message(s): ${r.recovered} recovered, ${r.ignored} now ignored, ${r.still} still unreadable.`);
       return;
     }
+    case "/dashboard": {
+      const r = d.origin ? await sendLoginLink(d, d.origin) : "failed";
+      if (r !== "sent") await say(chatId, r === "rate_limited" ? "Too many sign-in links in 10 minutes — wait a bit." : "Couldn't create a sign-in link.");
+      return;
+    }
     case "/import":
       await say(chatId, "Send the statement file here (CSV, or the .xls download from net banking). I'll show a preview before anything is saved.");
       return;
@@ -108,17 +115,15 @@ export async function handleTelegram(d: AppDeps, update: TgUpdate): Promise<void
       const last = parts.pop() ?? "";
       const category = parts.join(" ").trim();
       if (!category) { await say(chatId, "Usage: /cap Food delivery 5000   (or /cap Food delivery off)"); return; }
-      const known = await d.db.first<{ category: string }>("SELECT category FROM transactions WHERE lower(category) = lower(?) LIMIT 1", category);
-      const name = known?.category ?? CATEGORY_MENU.find((c) => c.category.toLowerCase() === category.toLowerCase())?.category ?? category;
       if (/^off$/i.test(last)) {
-        await d.db.run("DELETE FROM category_budgets WHERE lower(category) = lower(?)", name);
+        const { name } = await canonicalCategory(d.db, category);
+        await removeCap(d.db, name);
         await say(chatId, `Cap removed for ${name}.`);
         return;
       }
       const paise = parseAmountInput(last);
       if (!paise) { await say(chatId, "Usage: /cap Food delivery 5000"); return; }
-      await d.db.run(`INSERT INTO category_budgets (category, limit_paise, strict, updated_at) VALUES (?,?,1,?)
-        ON CONFLICT(category) DO UPDATE SET limit_paise = excluded.limit_paise, updated_at = excluded.updated_at`, name, paise, d.now().toISOString());
+      const { name, known } = await setCap(d.db, category, paise, d.now().toISOString());
       await say(chatId, `✅ ${name} capped at ${formatPaise(paise)} per cycle. Every payment over it will be a loud alert.${known ? "" : "\n(No payments in that category yet — check the spelling matches your categories.)"}`);
       return;
     }
@@ -132,7 +137,7 @@ export async function handleTelegram(d: AppDeps, update: TgUpdate): Promise<void
     case "/bills": {
       const s = await cycleSummary(d.db, cfg, istDate(d.now()));
       if (!s.bills.length) { await say(chatId, "No bills tracked yet. Add one: /bill Rent 40000 1  (name, amount, day of month). I'll also suggest recurring payments I notice."); return; }
-      await say(chatId, [`Bills this cycle (${s.cycle.label}):`, ...s.bills.map((b) => `${b.paidTxnId ? "✅" : "⏳"} ${b.name}: ${formatPaise(b.amount_paise)}${b.due_day ? ` · ~${b.due_day}th` : ""}${b.paidTxnId ? ` · paid ${formatPaise(b.paidPaise!)} on ${b.paidDate}` : ""}${b.counts_in_limit ? "" : " (savings)"}`),
+      await say(chatId, [`Bills this cycle (${s.cycle.label}):`, ...s.bills.map((b) => `${b.paidTxnId ? "✅" : "⏳"} ${b.name}: ${formatPaise(b.amount_paise)}${b.due_day ? ` · ~${ordinal(b.due_day)}` : ""}${b.paidTxnId ? ` · paid ${formatPaise(b.paidPaise!)} on ${b.paidDate}` : ""}${b.counts_in_limit ? "" : " (savings)"}`),
         "", `Still due: ${formatPaise(s.unpaidBillsPaise)}`].join("\n"),
         s.bills.map((b) => [{ text: `Stop tracking ${b.name.slice(0, 20)}`, data: `obx:${b.id}` }]));
       return;
@@ -142,11 +147,10 @@ export async function handleTelegram(d: AppDeps, update: TgUpdate): Promise<void
       const paise = m ? parseAmountInput(m[2]!) : null;
       if (!m || !paise) { await say(chatId, "Usage: /bill <payee as it appears> <amount> [day]\ne.g. /bill Rent 40000 1 · /bill Netflix 649 5 · /bill Fibe 12000 5"); return; }
       const name = m[1]!.trim();
-      const kind: ObligationKind = /rent/i.test(name) ? "rent" : /emi|loan|fibe/i.test(name) ? "emi" : /sip|mutual|zerodha|groww/i.test(name) ? "sip"
-        : /netflix|spotify|prime|youtube|hotstar|subscription/i.test(name) ? "subscription" : /insurance|lic/i.test(name) ? "insurance" : "bill";
+      const kind = inferBillKind(name);
       await addObligation(d.db, { id: d.newId(), name, pattern: name, amount_paise: paise, due_day: m[3] ? Number(m[3]) : null, kind,
         counts_in_limit: kind === "sip" ? 0 : 1, created_from: "user" }, d.now().toISOString());
-      await say(chatId, `✅ Tracking ${name}: ${formatPaise(paise)}${m[3] ? ` around the ${m[3]}th` : ""}. It's set aside from Safe to Spend until a matching payment appears.${kind === "sip" ? " (Counted as savings, not spending.)" : ""}`);
+      await say(chatId, `✅ Tracking ${name}: ${formatPaise(paise)}${m[3] ? ` around the ${ordinal(Number(m[3]))}` : ""}. It's set aside from Safe to Spend until a matching payment appears.${kind === "sip" ? " (Counted as savings, not spending.)" : ""}`);
       return;
     }
     default:
@@ -155,6 +159,7 @@ export async function handleTelegram(d: AppDeps, update: TgUpdate): Promise<void
         "Reviews: /week /cycle /plan",
         "Plan: /limit 150000 /buffer 5000 /cap Food delivery 5000 /caps /bills /bill Rent 40000 1",
         "Data: /review /import /status /replay",
+        "Dashboard: /dashboard (sends a sign-in link)",
       ].join("\n"));
   }
 }

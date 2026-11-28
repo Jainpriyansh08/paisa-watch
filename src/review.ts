@@ -96,6 +96,8 @@ export async function keepReview(deps: Deps, reviewId: string): Promise<boolean>
   await deps.db.batch([
     stmt(`UPDATE review_items SET status='dismissed', resolved_at=? WHERE id=?`, now, reviewId),
     stmt(`UPDATE transactions SET status='provisional', updated_at=? WHERE id=? AND status='needs_review'`, now, r.transaction_id),
+    // "It happened" on an alert missing from a statement is a user confirmation: stop re-flagging it.
+    ...(r.reason === "not_in_statement" ? [stmt(`UPDATE transactions SET status='confirmed', updated_at=? WHERE id=? AND status='provisional'`, now, r.transaction_id)] : []),
     audit(deps, r.transaction_id, "review_kept", { reason: r.reason }, "user", now),
   ]);
   return true;

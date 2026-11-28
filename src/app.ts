@@ -1,4 +1,6 @@
 import { bearerOk, safeEqual, sha256Hex, verifySigned } from "./auth";
+import { handleWeb, SECURITY_HEADERS } from "./web";
+import { WEB_ASSETS } from "./web-assets";
 import { handleTelegram, importDoneText, queryBudget, todayText, type TgUpdate } from "./bot";
 import { cycleSummary } from "./budget";
 import { loadConfig, type Config } from "./config";
@@ -11,7 +13,7 @@ import { recoverOrphans, replayUnparsed, unmerge } from "./review";
 import type { FetchFn } from "./telegram";
 import { addDays, diffDays, istDate } from "./time";
 import { resolveCycle } from "./cycle";
-import { formatPaise } from "./money";
+import { formatPaise, ordinal } from "./money";
 import { addObligation, detectRecurring } from "./obligations";
 import { cycleReviewText, weeklyReviewText } from "./reviews";
 import type { Direction, Kind, RawInput } from "./types";
@@ -31,7 +33,11 @@ export interface Env {
 /** Each Gmail alert costs up to ~20 D1 queries; keep a request within the Free plan's 50. */
 export const MAX_GMAIL_PER_REQUEST = 2;
 
-export interface AppDeps { db: Db; env: Env; fetchFn: FetchFn; now: () => Date; newId: () => string }
+export interface AppDeps {
+  db: Db; env: Env; fetchFn: FetchFn; now: () => Date; newId: () => string;
+  /** Public origin of this Worker (for sign-in links); taken from the incoming request. */
+  origin?: string;
+}
 
 const json = (data: unknown, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
@@ -69,6 +75,19 @@ export async function handle(req: Request, d: AppDeps): Promise<Response> {
   const nowIso = d.now().toISOString();
 
   if (req.method === "GET" && path === "/v1/health") return json({ ok: true });
+
+  // ---- Dashboard: static app shell + session-authenticated API ----
+  if (req.method === "GET" || req.method === "HEAD") {
+    const asset = WEB_ASSETS[path === "/" ? "/index.html" : path];
+    if (asset) {
+      const headers: Record<string, string> = { "content-type": asset.type, etag: `"${asset.etag}"`, "cache-control": "no-cache", ...SECURITY_HEADERS };
+      if (req.headers.get("if-none-match") === `"${asset.etag}"`) return new Response(null, { status: 304, headers });
+      const body = asset.base64 ? Uint8Array.from(atob(asset.body), (c) => c.charCodeAt(0)) : asset.body;
+      return new Response(req.method === "HEAD" ? null : body, { headers });
+    }
+  }
+  const web = await handleWeb(req, { ...d, origin: url.origin });
+  if (web) return web;
 
   // ---- Gmail poller (Apps Script) — HMAC signed ----
   if (req.method === "POST" && path === "/v1/ingest/gmail") {
@@ -119,7 +138,7 @@ export async function handle(req: Request, d: AppDeps): Promise<Response> {
     const secret = d.env.TELEGRAM_WEBHOOK_SECRET;
     if (!secret || !safeEqual(req.headers.get("x-telegram-bot-api-secret-token") ?? "", secret)) return json({ error: "unauthorized" }, 401);
     const update = (await req.json().catch(() => null)) as TgUpdate | null;
-    if (update) await handleTelegram(d, update);
+    if (update) await handleTelegram({ ...d, origin: url.origin }, update);
     return json({ ok: true }); // always 200 so Telegram doesn't redeliver
   }
 
@@ -239,7 +258,7 @@ export async function cron(d: AppDeps, cronExpr: string): Promise<void> {
       counts_in_limit: p.kind === "sip" ? 0 : 1, status: "proposed", created_from: "detected" }, now.toISOString());
     await notifyOnce(nd, `bill-proposal:${id}`, "bill_proposal", {
       level: "quiet",
-      text: `🔁 ${p.name} looks like a monthly ${p.kind === "sip" ? "investment" : "bill"}: ~${formatPaise(p.amountPaise)} around the ${p.dueDay}th (seen ${p.months} months).\nTrack it, so it's set aside from Safe to Spend until paid?`,
+      text: `🔁 ${p.name} looks like a monthly ${p.kind === "sip" ? "investment" : "bill"}: ~${formatPaise(p.amountPaise)} around the ${ordinal(p.dueDay)} (seen ${p.months} months).\nTrack it, so it's set aside from Safe to Spend until paid?`,
       buttons: [[{ text: "Yes, track it", data: `oby:${id}` }, { text: "No", data: `obn:${id}` }]],
     });
   }

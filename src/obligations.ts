@@ -110,3 +110,10 @@ export async function detectRecurring(db: Db, today: string): Promise<Proposal[]
   }
   return out.sort((a, b) => b.amountPaise - a.amountPaise).slice(0, 3);
 }
+
+/** Guess a bill's kind from the name the user typed (affects which category can also pay it, and SIPs = savings). */
+export function inferBillKind(name: string): ObligationKind {
+  return /rent/i.test(name) ? "rent" : /emi|loan|fibe/i.test(name) ? "emi" : /sip|mutual|zerodha|groww/i.test(name) ? "sip"
+    : /netflix|spotify|prime|youtube|hotstar|subscription/i.test(name) ? "subscription" : /insurance|lic/i.test(name) ? "insurance"
+    : /electric|bescom|water|gas|broadband|airtel|jio/i.test(name) ? "utility" : "bill";
+}

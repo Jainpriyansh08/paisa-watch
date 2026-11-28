@@ -42,8 +42,14 @@ Design doc, research, ADRs, data model.
 - [x] Pushover evaluated (not adopted, see NOTIFICATIONS)
 **Acceptance:** `/left` matches a hand calculation from the statement for one full cycle — needs your real data after deployment.
 
-## Phase 4 — Dashboard
-Mobile-first PWA served by the Worker (passkey or Cloudflare Access auth): glanceable cycle card, transactions with search/filters/corrections, budgets, import/reconciliation, source health.
+## Phase 4 — Dashboard ✅ built · ⏳ on your iPhone
+- [x] Installable PWA served by the Worker; light/dark; iPhone-sized; no third-party code
+- [x] Sign-in by Telegram magic link; 30-day sessions; sign out (everywhere)
+- [x] Home: Safe to Spend with the formula, pace estimate, bills paid/due, caps, where it went, income & kept
+- [x] Spending: search (merchant/UPI ref), account/category/date/review filters, totals for the filter, cursor paging, detail with provenance + history, category (+ always), payee rename, notes, remove/restore/undo-merge, manual cash entry
+- [x] Plan: limit, buffer, caps, bills (add, track suggestions, stop)
+- [x] Review queue with one-tap actions; import with preview + chunked commit; status (sources, unreadable messages, failed alerts); JSON export
+**Acceptance:** you can understand and correct your finances from the iPhone without editing code or spreadsheets — needs deployment.
 
 ## Phase 5 — Only if earned
 Gmail statement-attachment auto-import, goals, forecasting, optional AI questions over the ledger (merchant names only, opt-in).
