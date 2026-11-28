@@ -38,6 +38,12 @@ No floats anywhere. Transaction time is stored only when the source states it (I
 - Maintenance work (retries, orphan recovery, replay) is capped per run.
 Batches are counted per statement (conservative; whether D1 counts a batch as one query isn't documented).
 
+## ADR-008 — Scheduling within Free-plan limits
+Cloudflare Free allows 5 cron triggers per account (limits page). This uses 4: every minute (reminders, chunked imports), every 10 minutes (maintenance rotated across three slots so each run stays under the query budget), 22:00 IST digest, Sunday 21:00 IST weekly review. The cycle review and the daily bill-detection scan run inside the rotated maintenance slot instead of taking extra triggers.
+
+## ADR-009 — Advice stays rule-based and product-neutral
+Reviews and `/plan` only re-present ledger numbers and rank fixed rules by rupee impact. They never recommend specific investment products. Investing guidance is limited to an order of priorities: clear revolving card balances and high-interest loans, then build an emergency fund, then invest, with a SEBI-registered adviser for product choices.
+
 ## Research notes (Nov 2026)
 - Open-source references reviewed: **finos-public** (Python/FastAPI, "all rights reserved", 2 commits), **MoneyTracker/Spendwise** (Next.js/Prisma, no licence; Gmail message-id idempotency, rules → LLM → review), **personal-finance** (local-first SQLCipher; derives PDF passwords from profile — avoided). None licensed for reuse and none parse IDFC; patterns only, no code copied.
 - Fold, Axio, INDmoney, Fi: AA-based aggregation dashboards; none enforce a personal hard limit with per-payment over-limit pings. Fold's site could not be fetched from this environment — not assessed in detail.

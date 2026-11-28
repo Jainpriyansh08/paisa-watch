@@ -1,10 +1,18 @@
 # Operations
 
+## Schedules
+| Cron (UTC) | IST | Does |
+|---|---|---|
+| `* * * * *` | every minute | due reminders; continue a chunked statement import |
+| `*/10 * * * *` | every 10 min | :00/:30 retry failed alerts + recover half-processed messages · :10/:40 staleness checks, expire previews, prune old raw text · :20/:50 cycle review when a new cycle starts, daily scan for recurring bills |
+| `30 16 * * *` | 22:00 daily | daily summary |
+| `30 15 * * 0` | Sun 21:00 | weekly review |
+
 ## Health at a glance
 Telegram `/status`: ✅ ok · ⚠️ stale · ❌ error · ⚪ never seen, per source, plus the count of unparsed messages.
 - **Gmail** has a heartbeat (poller checks in every 5 min even with no mail). Silent > 30 min → loud Telegram warning (once a day).
 - **Worker down** → the Apps Script poller emails you after 3 failed runs (independent channel).
-- **SMS** has no heartbeat: silence can mean no payments *or* a broken Shortcut. Check `last event` against your own activity; Phase 3 adds an "expected frequency" check.
+- **SMS** has no heartbeat, so silence is judged against your own rhythm: once there are ≥10 recent bank SMS, no SMS for longer than max(48 h, 4× your median gap) triggers a loud warning (once a day).
 - **Telegram failures** are recorded per alert and retried every 10 minutes.
 
 ## Self-healing

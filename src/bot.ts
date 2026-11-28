@@ -1,7 +1,7 @@
 import type { AppDeps } from "./app";
 import { cycleSummary, type CycleSummary } from "./budget";
 import { CATEGORY_MENU } from "./categorise";
-import { loadConfig, type Config } from "./config";
+import { loadConfig, saveSetting, type Config } from "./config";
 import { sourceStatuses } from "./health";
 import { cancelJob, commitJob, createImport, setImportAccount, type CreateResult, type ImportSummary } from "./importer";
 import type { Deps } from "./ingest";
@@ -9,7 +9,9 @@ import { formatPaise } from "./money";
 import { categoryKeyboard } from "./notify";
 import { confirmSelfTransfer, keepReview, mergeReview, replayUnparsed, ruleFromTxn, setCategory, voidReview } from "./review";
 import { downloadTelegramFile, markupOf, sendTelegram, tgCall, type Keyboard } from "./telegram";
-import { istDate } from "./time";
+import { addObligation, obligationStatus, setObligationStatus, type ObligationKind } from "./obligations";
+import { affordText, cycleReviewText, parseAmountInput, planText, weeklyReviewText } from "./reviews";
+import { addDays, istDate } from "./time";
 import type { Direction, Kind } from "./types";
 
 const MAX_STATEMENT_BYTES = 2 * 1024 * 1024;
@@ -79,8 +81,81 @@ export async function handleTelegram(d: AppDeps, update: TgUpdate): Promise<void
     case "/import":
       await say(chatId, "Send the statement file here (CSV, or the .xls download from net banking). I'll show a preview before anything is saved.");
       return;
+    case "/week": await say(chatId, await weeklyReviewText(d.db, cfg, istDate(d.now()))); return;
+    case "/cycle": {
+      const s = await cycleSummary(d.db, cfg, istDate(d.now()));
+      await say(chatId, await cycleReviewText(d.db, cfg, addDays(s.cycle.start, -1), istDate(d.now())));
+      return;
+    }
+    case "/plan": await say(chatId, await planText(d.db, cfg, istDate(d.now()))); return;
+    case "/afford": {
+      const [, amt, ...rest] = text.split(/\s+/);
+      const paise = parseAmountInput(amt ?? "");
+      if (!paise) { await say(chatId, "Usage: /afford 5000 [category], e.g. /afford 3k Shopping"); return; }
+      const a = await affordText(d.db, cfg, istDate(d.now()), paise, rest.length ? rest.join(" ") : null);
+      await say(chatId, a.text, a.suggestPause ? [[{ text: "⏰ Remind me in 24h", data: `rem:${paise}` }, { text: "No thanks", data: "n" }]] : undefined);
+      return;
+    }
+    case "/limit": case "/buffer": {
+      const paise = parseAmountInput(text.split(/\s+/).slice(1).join(" "));
+      if (paise === null) { await say(chatId, cmd === "/limit" ? `Your cycle limit is ${formatPaise(cfg.cycleLimitPaise)}. Change it: /limit 150000` : `Buffer is ${formatPaise(cfg.bufferPaise)}. Change it: /buffer 5000`); return; }
+      await saveSetting(d.db, cmd === "/limit" ? "cycleLimitPaise" : "bufferPaise", paise);
+      await say(chatId, `✅ ${cmd === "/limit" ? "Cycle limit" : "Buffer"} set to ${formatPaise(paise)}.\n\n${fmtSummary(await cycleSummary(d.db, await loadConfig(d.db), istDate(d.now())))}`);
+      return;
+    }
+    case "/cap": {
+      const parts = text.split(/\s+/).slice(1);
+      const last = parts.pop() ?? "";
+      const category = parts.join(" ").trim();
+      if (!category) { await say(chatId, "Usage: /cap Food delivery 5000   (or /cap Food delivery off)"); return; }
+      const known = await d.db.first<{ category: string }>("SELECT category FROM transactions WHERE lower(category) = lower(?) LIMIT 1", category);
+      const name = known?.category ?? CATEGORY_MENU.find((c) => c.category.toLowerCase() === category.toLowerCase())?.category ?? category;
+      if (/^off$/i.test(last)) {
+        await d.db.run("DELETE FROM category_budgets WHERE lower(category) = lower(?)", name);
+        await say(chatId, `Cap removed for ${name}.`);
+        return;
+      }
+      const paise = parseAmountInput(last);
+      if (!paise) { await say(chatId, "Usage: /cap Food delivery 5000"); return; }
+      await d.db.run(`INSERT INTO category_budgets (category, limit_paise, strict, updated_at) VALUES (?,?,1,?)
+        ON CONFLICT(category) DO UPDATE SET limit_paise = excluded.limit_paise, updated_at = excluded.updated_at`, name, paise, d.now().toISOString());
+      await say(chatId, `✅ ${name} capped at ${formatPaise(paise)} per cycle. Every payment over it will be a loud alert.${known ? "" : "\n(No payments in that category yet — check the spelling matches your categories.)"}`);
+      return;
+    }
+    case "/caps": {
+      const s = await cycleSummary(d.db, cfg, istDate(d.now()));
+      await say(chatId, s.caps.length
+        ? ["Category caps this cycle:", ...s.caps.map((c) => `${c.spentPaise > c.limitPaise ? "🔴" : c.spentPaise >= c.limitPaise * cfg.categoryWarnAt ? "🟠" : "🟢"} ${c.category}: ${formatPaise(c.spentPaise)} / ${formatPaise(c.limitPaise)}`)].join("\n")
+        : "No caps yet. Example: /cap Food delivery 5000");
+      return;
+    }
+    case "/bills": {
+      const s = await cycleSummary(d.db, cfg, istDate(d.now()));
+      if (!s.bills.length) { await say(chatId, "No bills tracked yet. Add one: /bill Rent 40000 1  (name, amount, day of month). I'll also suggest recurring payments I notice."); return; }
+      await say(chatId, [`Bills this cycle (${s.cycle.label}):`, ...s.bills.map((b) => `${b.paidTxnId ? "✅" : "⏳"} ${b.name}: ${formatPaise(b.amount_paise)}${b.due_day ? ` · ~${b.due_day}th` : ""}${b.paidTxnId ? ` · paid ${formatPaise(b.paidPaise!)} on ${b.paidDate}` : ""}${b.counts_in_limit ? "" : " (savings)"}`),
+        "", `Still due: ${formatPaise(s.unpaidBillsPaise)}`].join("\n"),
+        s.bills.map((b) => [{ text: `Stop tracking ${b.name.slice(0, 20)}`, data: `obx:${b.id}` }]));
+      return;
+    }
+    case "/bill": {
+      const m = /^\/bill\S*\s+(.+?)\s+(\S+)(?:\s+(\d{1,2}))?\s*$/i.exec(text);
+      const paise = m ? parseAmountInput(m[2]!) : null;
+      if (!m || !paise) { await say(chatId, "Usage: /bill <payee as it appears> <amount> [day]\ne.g. /bill Rent 40000 1 · /bill Netflix 649 5 · /bill Fibe 12000 5"); return; }
+      const name = m[1]!.trim();
+      const kind: ObligationKind = /rent/i.test(name) ? "rent" : /emi|loan|fibe/i.test(name) ? "emi" : /sip|mutual|zerodha|groww/i.test(name) ? "sip"
+        : /netflix|spotify|prime|youtube|hotstar|subscription/i.test(name) ? "subscription" : /insurance|lic/i.test(name) ? "insurance" : "bill";
+      await addObligation(d.db, { id: d.newId(), name, pattern: name, amount_paise: paise, due_day: m[3] ? Number(m[3]) : null, kind,
+        counts_in_limit: kind === "sip" ? 0 : 1, created_from: "user" }, d.now().toISOString());
+      await say(chatId, `✅ Tracking ${name}: ${formatPaise(paise)}${m[3] ? ` around the ${m[3]}th` : ""}. It's set aside from Safe to Spend until a matching payment appears.${kind === "sip" ? " (Counted as savings, not spending.)" : ""}`);
+      return;
+    }
     default:
-      await say(chatId, "Commands: /today /month /left /review /status /import /replay");
+      await say(chatId, [
+        "Daily: /today /left /afford 2000",
+        "Reviews: /week /cycle /plan",
+        "Plan: /limit 150000 /buffer 5000 /cap Food delivery 5000 /caps /bills /bill Rent 40000 1",
+        "Data: /review /import /status /replay",
+      ].join("\n"));
   }
 }
 
@@ -121,6 +196,17 @@ async function onButton(d: AppDeps, data: string): Promise<ButtonResult> {
       return { toast: "Imported", keyboard: [], text: importDoneText(r.summary) };
     }
     case "ix": return (await cancelJob(dp, a!)) ? { toast: "Cancelled", text: "Import cancelled. Nothing was saved.", keyboard: [] } : { toast: "Already closed." };
+    case "oby": return (await setObligationStatus(d.db, a!, "active")) ? { toast: "Tracking", text: "✅ Tracking this as a monthly bill — it's set aside from Safe to Spend until paid. See /bills.", keyboard: [] } : { toast: "Already handled." };
+    case "obn": return (await setObligationStatus(d.db, a!, "dismissed")) ? { toast: "Ignored", text: "OK — I won't suggest it again.", keyboard: [] } : { toast: "Already handled." };
+    case "obx": return (await setObligationStatus(d.db, a!, "dismissed")) ? { toast: "Stopped", text: "Stopped tracking that bill.", keyboard: [] } : { toast: "Already handled." };
+    case "rem": {
+      const paise = Number(a);
+      if (!Number.isSafeInteger(paise) || paise <= 0) return { toast: "Invalid" };
+      await d.db.run("INSERT INTO reminders (id, due_at, text, created_at) VALUES (?,?,?,?)", d.newId(),
+        new Date(d.now().getTime() + 24 * 3600_000).toISOString(),
+        `⏰ Yesterday you were weighing a ${formatPaise(paise)} purchase. Still want it? Check first: /afford ${paise / 100}`, d.now().toISOString());
+      return { toast: "Reminder set", text: "⏰ OK — I'll ask you again in 24 hours.", keyboard: [] };
+    }
     default: return { toast: "Unknown action" };
   }
 }
@@ -198,15 +284,22 @@ export function fmtSummary(s: CycleSummary): string {
   const lines = [
     `Salary cycle ${s.cycle.label}`,
     `Spent: ${formatPaise(s.outflowPaise)} / ${formatPaise(s.limitPaise)}`,
-    s.remainingPaise >= 0
-      ? `Left: ${formatPaise(s.remainingPaise)} · ~${formatPaise(s.dailyAllowancePaise)}/day for ${s.daysLeft} day(s)`
-      : `Over plan by ${formatPaise(-s.remainingPaise)}`,
+    s.remainingPaise >= 0 ? `Left in plan: ${formatPaise(s.remainingPaise)}` : `Over plan by ${formatPaise(-s.remainingPaise)}`,
   ];
+  if (s.unpaidBillsPaise || s.bufferPaise) {
+    lines.push(`Bills still due: ${formatPaise(s.unpaidBillsPaise)}${s.bufferPaise ? ` · buffer ${formatPaise(s.bufferPaise)}` : ""}`);
+  }
+  lines.push(s.safeToSpendPaise >= 0
+    ? `Safe to spend: ${formatPaise(s.safeToSpendPaise)} · ~${formatPaise(s.dailyAllowancePaise)}/day for ${s.daysLeft} day(s)`
+    : `Safe to spend: used up (${formatPaise(-s.safeToSpendPaise)} short)`);
   if (s.projectedPaise !== null) lines.push(`Pace estimate for the cycle: ${formatPaise(s.projectedPaise)}`);
   if (s.incomePaise) lines.push(`Income: ${formatPaise(s.incomePaise)}`);
   if (s.investedPaise) lines.push(`Invested: ${formatPaise(s.investedPaise)}`);
   const top = s.byCategory.filter((c) => c.paise > 0).slice(0, 6);
-  if (top.length) lines.push("", "Top categories:", ...top.map((c) => `• ${c.category}: ${formatPaise(c.paise)} (${c.count})`));
+  if (top.length) lines.push("", "Top categories:", ...top.map((c) => {
+    const cap = s.caps.find((x) => x.category.toLowerCase() === c.category.toLowerCase());
+    return `• ${c.category}: ${formatPaise(c.paise)} (${c.count})${cap ? ` of ${formatPaise(cap.limitPaise)} cap${c.paise > cap.limitPaise ? " 🔴" : ""}` : ""}`;
+  }));
   if (s.openReview) lines.push("", `${s.openReview} item(s) need review — /review`);
   return lines.join("\n");
 }

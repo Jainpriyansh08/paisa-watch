@@ -19,6 +19,16 @@ export interface Config {
   liveWindowDays: number;
   /** A source with no contact for this long is reported stale. */
   staleAfterMinutes: { gmail: number };
+  /** Typical take-home; credits of at least 80% of it into savings are treated as salary. */
+  expectedSalaryPaise: number;
+  /** Salary landing this many days before/after the expected date moves the cycle boundary. */
+  salaryWindowDays: number;
+  /** Money held back from Safe to Spend as a cushion. */
+  bufferPaise: number;
+  /** /afford suggests a 24-hour pause for discretionary purchases at or above this. */
+  pauseThresholdPaise: number;
+  /** Category caps: a quiet heads-up becomes loud when crossing this share of the cap. */
+  categoryWarnAt: number;
 }
 
 export const DEFAULT_CONFIG: Config = {
@@ -34,6 +44,11 @@ export const DEFAULT_CONFIG: Config = {
   cardPaymentPatterns: ["CREDIT CARD", "CC PAYMENT", "CCPAYMENT", "CARD PAYMENT", "CRED CLUB", "CRED.CLUB", "IDFC FIRST BANK CARD"],
   liveWindowDays: 2,
   staleAfterMinutes: { gmail: 30 },
+  expectedSalaryPaise: 300_000_00,
+  salaryWindowDays: 5,
+  bufferPaise: 0,
+  pauseThresholdPaise: 5_000_00,
+  categoryWarnAt: 0.8,
 };
 
 export async function loadConfig(db: Db): Promise<Config> {

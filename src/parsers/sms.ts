@@ -67,7 +67,8 @@ export function parseSms(senderIn: string | null | undefined, body: string): Par
     return { type: "txn", parser: "idfc_sms_v0", txn: {
       accountKind: "savings", institution: "IDFC FIRST", accountMask: m[1]!, direction: credit ? "credit" : "debit",
       amountPaise: parseRupeesToPaise(m[3]!), txnDate: parseBankDate(dm[1]!.replace(/\s/g, "-")), txnTime: null,
-      counterparty: null, reference: ANY_REF.exec(text)?.[1] ?? null,
+      counterparty: /\b(?:to|from|towards|by)\s+([A-Za-z][A-Za-z0-9 .&'-]{1,60}?)\s*(?:\b(?:IMPS|NEFT|RTGS|UPI|Ref|RRN|on|Avl|Avbl|Bal)\b|[.,;]|$)/i.exec(m[4] ?? "")?.[1]?.trim() ?? null,
+      reference: ANY_REF.exec(text)?.[1] ?? null,
       hint: credit ? "transfer_in" : "transfer_out", confidence: "medium" } };
   }
 

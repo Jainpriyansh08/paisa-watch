@@ -82,7 +82,7 @@ describe("Phase 1 scenarios", () => {
     expect(sent).toHaveLength(1);
     expect(sent[0]!.silent).toBe(true);
     expect(sent[0]!.text).toContain("₹525 · TATA STARBUCKS PRIVA (Coffee)");
-    expect(sent[0]!.text).toContain("left");
+    expect(sent[0]!.text).toContain("Safe to spend");
   });
 
   it("2 + 13: UPI payment; same SMS delivered twice → one txn, one alert", async () => {
@@ -226,7 +226,7 @@ describe("Phase 1 scenarios", () => {
 describe("observability", () => {
   it("flags a silent Gmail poller once per day", async () => {
     await gmail(F.idfcSpend("10.00", "MOCK"), { live: false });
-    now = new Date(now.getTime() + 60 * 60_000);
+    now = new Date(now.getTime() + 70 * 60_000); // :10 → the staleness slot
     await cron(d, "*/10 * * * *");
     await cron(d, "*/10 * * * *");
     const warnings = sent.filter((s) => s.text.includes("Gmail sync hasn't checked in"));

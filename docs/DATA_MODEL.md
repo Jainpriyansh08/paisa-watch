@@ -28,5 +28,10 @@ Source: `migrations/0001_init.sql`. Money = `INTEGER` paise. Dates = `YYYY-MM-DD
 
 Classification: `src/classify.ts`. Self-transfers are detected from your name as banks print it (`settings.ownNames`); card payments and investments from configurable patterns.
 
-## Not yet modelled (by design, later phases)
-Card outstanding balance, EMI principal/interest split, recurring obligations, goals, budget allocations per category.
+| `obligations` | Tracked bills: name/pattern, expected amount ±%, due day, kind, counts-in-plan, status proposed/active/dismissed. |
+| `category_budgets` | Per-cycle caps per category (strict = loud on every payment over). |
+| `reminders` | One-off reminders (e.g. the 24-hour pause from `/afford`). |
+| `import_jobs` | Statement uploads: preview → committing (chunked) → committed. |
+
+## Not yet modelled (by design)
+Card outstanding balance, EMI principal/interest split, account balances, savings goals.

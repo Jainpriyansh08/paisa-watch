@@ -30,9 +30,17 @@ Design doc, research, ADRs, data model.
 - [ ] `.xlsx` — only if your bank can't export CSV
 **Acceptance:** uploading an overlapping statement twice changes no totals; every alert-backed row shows `confirmed`. ✔ in tests and on local D1.
 
-## Phase 3 — Budgets and behaviour
-Actual-salary cycle start, category limits, Safe-to-Spend with obligations, recurring payment detection (rent/EMI/subscriptions), weekly + cycle reviews with three concrete actions, `/afford`, optional 24-hour pause nudge, SMS expected-frequency staleness, evaluate Pushover for over-limit.
-**Acceptance:** `/left` matches a hand calculation from the statement for one full cycle.
+## Phase 3 — Budgets and behaviour ✅ built · ⏳ real-data check
+- [x] Cycle boundaries from the actual salary credit (early/late), salary auto-recognised
+- [x] Bills: `/bill`, `/bills`, daily detection of recurring payments with Yes/No confirmation; paid/due matching (one-to-one)
+- [x] Safe to Spend = limit − spent − unpaid bills − buffer; daily allowance; projection (estimate)
+- [x] Category caps (`/cap`, `/caps`) with 80% heads-up and loud-over-cap
+- [x] Loud on every payment once Safe to Spend is used up
+- [x] `/afford` with fits/tight/doesn't-fit and optional 24-hour reminder
+- [x] Weekly review (Sun 21:00 IST), cycle review with three rupee-ranked actions, `/plan`
+- [x] SMS silence detection relative to your own rhythm
+- [x] Pushover evaluated (not adopted, see NOTIFICATIONS)
+**Acceptance:** `/left` matches a hand calculation from the statement for one full cycle — needs your real data after deployment.
 
 ## Phase 4 — Dashboard
 Mobile-first PWA served by the Worker (passkey or Cloudflare Access auth): glanceable cycle card, transactions with search/filters/corrections, budgets, import/reconciliation, source health.

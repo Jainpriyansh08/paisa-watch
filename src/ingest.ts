@@ -85,8 +85,13 @@ export async function processParsed(rawEventId: string, raw: RawInput, parsed: P
   let kind = classifyKind(p, raw.body, cfg);
   const rules = deps.cache?.rules ?? await loadUserRules(db);
   if (deps.cache && !deps.cache.rules) deps.cache.rules = rules;
-  const cat = categorise(merchant, kind, cfg, rules);
+  let cat = categorise(merchant, kind, cfg, rules);
   if (cat.kind) kind = cat.kind;
+  // A large credit into savings is almost certainly salary even before the employer name is configured.
+  if (kind === "income" && cat.category !== "Salary" && cat.source !== "user_rule" && p.accountKind === "savings"
+      && p.amountPaise >= Math.round(cfg.expectedSalaryPaise * 0.8)) {
+    cat = { bucket: "income", category: "Salary", source: "salary_heuristic" };
+  }
 
   const audit = (txnId: string, action: string, detail: unknown): Stmt =>
     stmt(`INSERT INTO audit_log (id, entity, entity_id, action, detail, actor, at) VALUES (?,?,?,?,?,?,?)`,

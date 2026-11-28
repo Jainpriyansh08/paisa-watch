@@ -52,7 +52,18 @@ Follow [IOS_SHORTCUTS.md](IOS_SHORTCUTS.md). Then make a ₹1 UPI payment and ch
 ## 6. Make alerts noticeable
 Telegram → the bot chat → Notifications → choose a distinct sound. iOS Settings → Focus → each Focus → Apps → allow Telegram (or the bot chat won't break through). Silent mode still silences sounds — that's iOS.
 
-## 7. Monthly: send your statements
+## 7. Set your plan (2 minutes, in Telegram)
+```
+/limit 150000            total spending plan per salary cycle (bills + everyday)
+/bill Rent 40000 1       name as it appears on the payment, amount, day of month
+/bill Fibe 12000 5
+/cap Food delivery 5000  optional caps for categories you want to control
+/buffer 5000             optional cushion
+/left                    check: Safe to Spend = limit − spent − bills due − buffer
+```
+I'll also suggest recurring payments I notice (once a day, Yes/No).
+
+## 7b. Monthly: send your statements
 - **SBI:** net banking → Account Statement → choose the period → download as **Excel/CSV** (not PDF) → send the file to your bot → check the preview → **Import**.
 - **IDFC FIRST savings:** net banking/app → Statements → download **CSV/Excel** → send to the bot.
 - **IDFC FIRST credit card:** only a password-protected PDF today → not supported yet. Card alerts from Gmail still cover it; send one sample (redacted) so PDF support can be built.

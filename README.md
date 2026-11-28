@@ -11,15 +11,21 @@ Telegram commands, statement files, buttons ◄───────────
 
 | | |
 |---|---|
-| Status | **Phases 1–2 built and tested locally — not yet deployed.** See [`PROGRESS.md`](PROGRESS.md). |
+| Status | **Phases 1–3 built and tested locally — not yet deployed.** See [`PROGRESS.md`](PROGRESS.md). |
 | Cost | ₹0/month (Cloudflare Workers + D1 free tier, Telegram, Apps Script). |
 | Stack | TypeScript Worker, D1, Apps Script, iOS Shortcuts, Telegram Bot API. |
+
+## Telegram commands
+
+| Daily | Reviews | Plan | Data |
+|---|---|---|---|
+| `/today` `/left` `/afford 2000` | `/week` `/cycle` `/plan` | `/limit 150000` `/buffer 5000` `/cap Food delivery 5000` `/caps` `/bills` `/bill Rent 40000 1` | `/review` `/import` `/status` `/replay` |
 
 ## Quick start
 
 ```bash
 npm install
-npm test            # 86 deterministic tests, synthetic data only
+npm test            # 107 deterministic tests, synthetic data only
 npm run typecheck
 ```
 

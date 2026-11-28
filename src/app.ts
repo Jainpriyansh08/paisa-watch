@@ -9,7 +9,11 @@ import { ingest, type Deps, type Outcome } from "./ingest";
 import { buildTxnAlert, notifyOnce, retryFailed, type NotifyDeps } from "./notify";
 import { recoverOrphans, replayUnparsed, unmerge } from "./review";
 import type { FetchFn } from "./telegram";
-import { istDate } from "./time";
+import { addDays, diffDays, istDate } from "./time";
+import { resolveCycle } from "./cycle";
+import { formatPaise } from "./money";
+import { addObligation, detectRecurring } from "./obligations";
+import { cycleReviewText, weeklyReviewText } from "./reviews";
 import type { Direction, Kind, RawInput } from "./types";
 
 export interface Env {
@@ -161,38 +165,82 @@ export async function handle(req: Request, d: AppDeps): Promise<Response> {
 }
 
 /**
- * "* * * * *": continue a statement import that is committing in chunks.
- * "*\/10 * * * *": retry failed alerts, recover half-processed events, flag a silent Gmail poller, expire stale imports, prune.
- * "30 16 * * *": 22:00 IST digest.
- * Each schedule is its own invocation, so each gets its own D1 query budget.
+ * Schedules (each is its own invocation with its own D1 query budget):
+ * "* * * * *"     due reminders; continue a statement import committing in chunks.
+ * "*\/10 * * * *" maintenance, rotated by slot so each run stays small:
+ *                  :00/:30 retries + orphan recovery · :10/:40 source staleness + housekeeping · :20/:50 cycle review + bill detection.
+ * "30 16 * * *"   22:00 IST daily digest.
+ * "30 15 * * 0"   Sunday 21:00 IST weekly review.
  */
 export async function cron(d: AppDeps, cronExpr: string): Promise<void> {
   const cfg = await loadConfig(d.db);
   const nd = notifyDeps(d);
   const now = d.now();
+  const today = istDate(now);
   if (cronExpr === "* * * * *") {
+    const due = await d.db.all<{ id: string; text: string }>(
+      "SELECT id, text FROM reminders WHERE status = 'pending' AND due_at <= ? ORDER BY due_at LIMIT 3", now.toISOString());
+    for (const r of due) {
+      await notifyOnce(nd, `reminder:${r.id}`, "reminder", { level: "loud", text: r.text });
+      await d.db.run("UPDATE reminders SET status = 'sent' WHERE id = ?", r.id);
+    }
     const [job] = await committingJobs(ingestDeps(d, cfg));
     if (!job) return;
-    const r = await commitJob(ingestDeps(d, cfg), job.id, queryBudget(d) - 4);
+    const r = await commitJob(ingestDeps(d, cfg), job.id, queryBudget(d) - 4 - due.length * 5);
     if (r.ok && r.done) await notifyOnce(nd, `import:${job.id}`, "import_done", { level: "quiet", text: importDoneText(r.summary) });
     return;
   }
   if (cronExpr === "30 16 * * *") {
-    const today = istDate(now);
     await notifyOnce(nd, `digest:${today}`, "digest", { level: "quiet", text: `🌙 Daily summary\n${await todayText(d, cfg)}` });
     return;
   }
-  await retryFailed(nd);
-  await recoverOrphans(ingestDeps(d, cfg), 2);
-  for (const s of await sourceStatuses(d.db, cfg, now)) {
-    if (s.source === "gmail" && s.state === "stale") {
-      await notifyOnce(nd, `stale:gmail:${istDate(now)}`, "stale_source", {
-        level: "loud", text: `⚠️ Gmail sync hasn't checked in since ${s.lastSeenAt ?? "ever"}. Card spending may be missing from totals. Check the Apps Script triggers.` });
+  if (cronExpr === "30 15 * * 0") {
+    await notifyOnce(nd, `weekly:${today}`, "weekly_review", { level: "quiet", text: await weeklyReviewText(d.db, cfg, today) });
+    return;
+  }
+
+  const slot = Math.floor(now.getUTCMinutes() / 10) % 3;
+  if (slot === 0) {
+    await retryFailed(nd);
+    await recoverOrphans(ingestDeps(d, cfg), 2);
+    return;
+  }
+  if (slot === 1) {
+    for (const s of await sourceStatuses(d.db, cfg, now)) {
+      if (s.state !== "stale") continue;
+      const text = s.source === "gmail"
+        ? `⚠️ Gmail sync hasn't checked in since ${s.lastSeenAt ?? "ever"}. Card spending may be missing from totals. Check the Apps Script triggers.`
+        : `⚠️ No bank SMS forwarded since ${s.lastEventAt}. That's unusual for you — is the iPhone Shortcut automation still on? UPI spending may be missing.`;
+      await notifyOnce(nd, `stale:${s.source}:${today}`, "stale_source", { level: "loud", text });
+    }
+    const dayAgo = new Date(now.getTime() - 86_400_000).toISOString();
+    await d.db.run("UPDATE import_jobs SET status='cancelled', content=NULL WHERE status IN ('needs_account','preview') AND created_at < ?", dayAgo);
+    const days = Number(d.env.RAW_RETENTION_DAYS ?? "400");
+    await d.db.run("UPDATE raw_events SET body = NULL WHERE body IS NOT NULL AND received_at < ?", new Date(now.getTime() - days * 86_400_000).toISOString());
+    return;
+  }
+  // slot 2: close the previous cycle once the new one has clearly started, and look for new recurring bills (daily).
+  const cur = await resolveCycle(d.db, cfg, today);
+  if (cur.startSource === "salary" || diffDays(today, cur.start) >= cfg.salaryWindowDays) {
+    const prevStart = addDays(cur.start, -1);
+    const seen = await d.db.first("SELECT 1 AS x FROM notification_events WHERE dedupe_key = ?", `cycle-review:${cur.start}`);
+    const prev = await resolveCycle(d.db, cfg, prevStart);
+    const any = await d.db.first("SELECT 1 AS x FROM transactions WHERE status != 'void' AND txn_date BETWEEN ? AND ? LIMIT 1", prev.start, prev.end);
+    if (!seen && any) {
+      await notifyOnce(nd, `cycle-review:${cur.start}`, "cycle_review", { level: "quiet", text: await cycleReviewText(d.db, cfg, prevStart, today) });
+      return;
     }
   }
-  const dayAgo = new Date(now.getTime() - 86_400_000).toISOString();
-  await d.db.run("UPDATE import_jobs SET status='cancelled', content=NULL WHERE status IN ('needs_account','preview') AND created_at < ?", dayAgo);
-  const days = Number(d.env.RAW_RETENTION_DAYS ?? "400");
-  const cutoff = new Date(now.getTime() - days * 86_400_000).toISOString();
-  await d.db.run("UPDATE raw_events SET body = NULL WHERE body IS NOT NULL AND received_at < ?", cutoff);
+  if (await d.db.first("SELECT 1 AS x FROM settings WHERE key = 'lastBillScan' AND value = ?", JSON.stringify(today))) return;
+  await d.db.run("INSERT INTO settings (key, value) VALUES ('lastBillScan', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", JSON.stringify(today));
+  for (const p of await detectRecurring(d.db, today)) {
+    const id = d.newId();
+    await addObligation(d.db, { id, name: p.name, pattern: p.pattern, amount_paise: p.amountPaise, due_day: p.dueDay, kind: p.kind,
+      counts_in_limit: p.kind === "sip" ? 0 : 1, status: "proposed", created_from: "detected" }, now.toISOString());
+    await notifyOnce(nd, `bill-proposal:${id}`, "bill_proposal", {
+      level: "quiet",
+      text: `🔁 ${p.name} looks like a monthly ${p.kind === "sip" ? "investment" : "bill"}: ~${formatPaise(p.amountPaise)} around the ${p.dueDay}th (seen ${p.months} months).\nTrack it, so it's set aside from Safe to Spend until paid?`,
+      buttons: [[{ text: "Yes, track it", data: `oby:${id}` }, { text: "No", data: `obn:${id}` }]],
+    });
+  }
 }

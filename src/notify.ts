@@ -21,8 +21,9 @@ export function categoryKeyboard(txnId: string): Keyboard {
 }
 
 /**
- * Before the limit: quiet line per payment, loud when a threshold is crossed.
- * After the limit: every qualifying payment is loud. Uncertain numbers are labelled as estimates.
+ * Before the limit: one quiet line per payment, loud when a plan threshold or a category cap is crossed.
+ * After the limit — spending over the plan, or Safe to Spend used up by upcoming bills — every qualifying
+ * payment is loud. Strict category caps behave the same way per category. Forecasts are labelled estimates.
  */
 export function buildTxnAlert(t: AlertTxn, s: CycleSummary, cfg: Config): Alert | null {
   const effect = outflowEffect(t.kind, t.direction, t.amountPaise);
@@ -38,17 +39,38 @@ export function buildTxnAlert(t: AlertTxn, s: CycleSummary, cfg: Config): Alert 
   const head = `${formatPaise(t.amountPaise)} · ${where} (${t.category})`;
   const buttons: Keyboard = t.category === "Uncategorised" ? categoryKeyboard(t.id) : [[{ text: "✏️ Change category", data: `e:${t.id}` }]];
   const totals = `Cycle spend: ${formatPaise(after)} / ${formatPaise(limit)}`;
+
+  // Category cap for this payment's category.
+  const cap = s.caps.find((c) => c.category.toLowerCase() === t.category.toLowerCase());
+  let capLine = "", capLoud = false;
+  if (cap) {
+    const capBefore = cap.spentPaise - effect;
+    const over = cap.spentPaise - cap.limitPaise;
+    capLine = over > 0
+      ? `\n${cap.category}: ${formatPaise(cap.spentPaise)} / ${formatPaise(cap.limitPaise)} — ${formatPaise(over)} over its cap`
+      : `\n${cap.category}: ${formatPaise(cap.spentPaise)} / ${formatPaise(cap.limitPaise)}`;
+    const crossedWarn = capBefore < cap.limitPaise * cfg.categoryWarnAt && cap.spentPaise >= cap.limitPaise * cfg.categoryWarnAt;
+    capLoud = crossedWarn || (over > 0 && (cap.strict || capBefore <= cap.limitPaise));
+  }
+
+  const bills = s.unpaidBillsPaise ? ` (after ${formatPaise(s.unpaidBillsPaise)} of bills still due)` : "";
   if (after > limit) {
-    return { level: "loud", text: `🔴 ${head}\n${totals}\nYou're ${formatPaise(after - limit)} over your plan, ${s.daysLeft} day(s) before salary.${flag}`, buttons };
+    return { level: "loud", text: `🔴 ${head}\n${totals}\nYou're ${formatPaise(after - limit)} over your plan, ${s.daysLeft} day(s) before salary.${capLine}${flag}`, buttons };
+  }
+  if (s.safeToSpendPaise < 0) {
+    return { level: "loud", text: `🔴 ${head}\n${totals}\nSafe to spend is used up: you're ${formatPaise(-s.safeToSpendPaise)} short of covering the bills still due (${formatPaise(s.unpaidBillsPaise)}).${capLine}${flag}`, buttons };
   }
   const crossed = cfg.thresholds.filter((th) => before < th * limit && after >= th * limit).pop();
-  const left = `${formatPaise(s.remainingPaise)} left · ~${formatPaise(s.dailyAllowancePaise)}/day for ${s.daysLeft} day(s)`;
+  const left = `Safe to spend: ${formatPaise(s.safeToSpendPaise)}${bills} · ~${formatPaise(s.dailyAllowancePaise)}/day for ${s.daysLeft} day(s)`;
   const pace = s.projectedPaise !== null && s.projectedPaise > limit
     ? `\nAt this pace you'd end the cycle near ${formatPaise(s.projectedPaise)} (estimate).` : "";
   if (crossed !== undefined) {
-    return { level: "loud", text: `🟠 ${Math.round(crossed * 100)}% of plan used\n${head}\n${totals}\n${left}${pace}${flag}`, buttons };
+    return { level: "loud", text: `🟠 ${Math.round(crossed * 100)}% of plan used\n${head}\n${totals}\n${left}${pace}${capLine}${flag}`, buttons };
   }
-  return { level: "quiet", text: `${head}\n${left}${pace}${flag}`, buttons };
+  if (capLoud) {
+    return { level: "loud", text: `🟠 ${cap!.category} cap\n${head}${capLine}\n${left}${flag}`, buttons };
+  }
+  return { level: "quiet", text: `${head}\n${left}${pace}${capLine}${flag}`, buttons };
 }
 
 export interface NotifyDeps { db: Db; fetchFn: FetchFn; token?: string; chatId?: string; now: () => Date; newId: () => string }

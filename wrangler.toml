@@ -3,9 +3,10 @@ main = "src/worker.ts"
 compatibility_date = "2025-01-01"
 workers_dev = true
 
-# Every minute: continue chunked statement imports. Every 10 min: maintenance. 16:30 UTC = 22:00 IST digest.
+# Every minute: reminders + chunked statement imports. Every 10 min: rotating maintenance (retries, staleness, cycle review, bill detection).
+# 16:30 UTC = 22:00 IST daily digest. Sunday 15:30 UTC = 21:00 IST weekly review.
 [triggers]
-crons = ["* * * * *", "*/10 * * * *", "30 16 * * *"]
+crons = ["* * * * *", "*/10 * * * *", "30 16 * * *", "30 15 * * 0"]
 
 [[d1_databases]]
 binding = "DB"
