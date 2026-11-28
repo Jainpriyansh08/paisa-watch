@@ -123,7 +123,7 @@ describe("Safe to Spend", () => {
     await cmd("/buffer 8000");
     const s = await summary("2026-11-20");
     expect(s.safeToSpendPaise).toBe(150_000_00 - 8_000_00);
-    expect(s.dailyAllowancePaise).toBe(Math.floor((150_000_00 - 8_000_00) / 9));
+    expect(s.dailyAllowancePaise).toBe(Math.floor((150_000_00 - 8_000_00) / 9 / 100) * 100);
   });
 
   it("each payment satisfies at most one bill", async () => {

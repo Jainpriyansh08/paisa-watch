@@ -14,6 +14,7 @@ import { canonicalCategory, removeCap, setCap } from "./caps";
 import { affordText, cycleReviewText, parseAmountInput, planText, weeklyReviewText } from "./reviews";
 import { addDays, istDate } from "./time";
 import { sendLoginLink } from "./web";
+import { answerQuestion } from "./ask";
 import type { Direction, Kind } from "./types";
 
 const MAX_STATEMENT_BYTES = 2 * 1024 * 1024;
@@ -67,7 +68,11 @@ export async function handleTelegram(d: AppDeps, update: TgUpdate): Promise<void
   }
 
   const text = m.text?.trim() ?? "";
-  if (!text.startsWith("/")) return;
+  if (!text) return;
+  if (!text.startsWith("/")) {
+    await say(chatId, await answerQuestion(d.db, await loadConfig(d.db), istDate(d.now()), text.slice(0, 300)));
+    return;
+  }
   const cmd = text.split(/\s+/)[0]!.split("@")[0]!.toLowerCase();
   const cfg = await loadConfig(d.db);
   switch (cmd) {
@@ -160,6 +165,7 @@ export async function handleTelegram(d: AppDeps, update: TgUpdate): Promise<void
         "Plan: /limit 150000 /buffer 5000 /cap Food delivery 5000 /caps /bills /bill Rent 40000 1",
         "Data: /review /import /status /replay",
         "Dashboard: /dashboard (sends a sign-in link)",
+        "Or just ask: “how much did I spend on Swiggy this month?”",
       ].join("\n"));
   }
 }

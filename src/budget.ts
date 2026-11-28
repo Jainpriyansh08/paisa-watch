@@ -72,7 +72,7 @@ export async function cycleSummary(db: Db, cfg: Config, today: string, at?: stri
   }));
   return {
     cycle, today, outflowPaise, limitPaise: cfg.cycleLimitPaise, remainingPaise, unpaidBillsPaise, bufferPaise: cfg.bufferPaise,
-    safeToSpendPaise, daysLeft, dailyAllowancePaise: Math.max(0, Math.floor(safeToSpendPaise / daysLeft)),
+    safeToSpendPaise, daysLeft, dailyAllowancePaise: Math.max(0, Math.floor(safeToSpendPaise / daysLeft / 100) * 100), // whole rupees
     projectedPaise: elapsed >= 4 ? Math.round(outflowPaise + unpaidBillsPaise + (everyday / elapsed) * Math.max(0, daysLeft - 1)) : null,
     incomePaise: sums?.income ?? 0, investedPaise: sums?.invested ?? 0, cardSettledPaise: sums?.settled ?? 0,
     byCategory, bills, caps, openReview: review?.n ?? 0,
