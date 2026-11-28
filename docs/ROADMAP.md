@@ -51,5 +51,13 @@ Design doc, research, ADRs, data model.
 - [x] Review queue with one-tap actions; import with preview + chunked commit; status (sources, unreadable messages, failed alerts); JSON export
 **Acceptance:** you can understand and correct your finances from the iPhone without editing code or spreadsheets — needs deployment.
 
-## Phase 5 — Only if earned
+## Phase 5 — Selective improvements
+- [x] Plain-English questions in Telegram (deterministic, no AI) — `src/ask.ts`
+- [x] Guided setup + health check (`npm run setup`, `--check`)
+- [x] CI: typecheck + tests on every push
+- [ ] PDF statements (needs a real redacted sample)
+- [ ] Gmail statement-attachment auto-import (depends on PDF support; SBI/IDFC email password-protected PDFs)
+- [ ] Savings goals / forecasting — only after a few real cycles show they'd change decisions
+
+## Phase 5 — Only if earned (original list)
 Gmail statement-attachment auto-import, goals, forecasting, optional AI questions over the ledger (merchant names only, opt-in).

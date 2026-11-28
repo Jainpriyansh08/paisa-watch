@@ -1,0 +1,10 @@
+export function parseD1CreateId(out: string): string | null;
+export function findD1Id(jsonText: string, name: string): string | null;
+export function setDatabaseId(toml: string, id: string): string;
+export function hasRealDatabaseId(toml: string): boolean;
+export function parseWorkerUrl(out: string): string | null;
+export function parseSecretNames(jsonText: string): string[];
+export function settingsSql(settings: Record<string, unknown>): string | null;
+export function rupeesInput(s: string): number | null;
+export function namesInput(s: string): string[];
+export function chatFromUpdates(result: unknown[]): { id: string; name: string } | null;

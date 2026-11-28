@@ -15,7 +15,8 @@
     "pretypecheck": "node scripts/build-web.mjs",
     "predev": "node scripts/build-web.mjs",
     "predeploy": "node scripts/build-web.mjs",
-    "icons": "node scripts/make-icons.mjs"
+    "icons": "node scripts/make-icons.mjs",
+    "setup": "node scripts/setup.mjs"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20250101.0",

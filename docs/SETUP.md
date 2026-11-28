@@ -1,4 +1,16 @@
-# Setup (one time, ≈30 minutes)
+# Setup
+
+## Fast path (≈10 minutes)
+```bash
+npm install
+npm run setup            # Cloudflare login, database, secrets, deploy, Telegram bot, your plan
+npm run setup -- --check # verify everything is wired up
+```
+It deploys first and then sets secrets, detects your Telegram chat automatically (you send the bot one message), and prints the iPhone Shortcut token and the Apps Script secret **once** — save them in your password manager. Re-running is safe: existing secrets are kept (`--rotate` regenerates them, `--telegram` reconnects the bot). Then do the two steps it can't do for you: **§4 Apps Script** and **docs/IOS_SHORTCUTS.md**.
+
+The manual steps below do the same thing by hand.
+
+# Manual setup (≈30 minutes)
 
 You need: a free Cloudflare account, Telegram, your Google account, your iPhone. Generate every secret with `openssl rand -hex 32` (or any password manager, ≥32 random characters). Never paste secrets into chats.
 

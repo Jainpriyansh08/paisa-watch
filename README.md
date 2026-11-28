@@ -19,6 +19,10 @@ Telegram commands, statement files, buttons ◄───────────
 ## Dashboard
 Send `/dashboard` to the bot, tap the link, then Add to Home Screen. Home shows Safe to Spend and how it's calculated; Spending lets you search, fix and add payments; Plan edits your limit, caps and bills.
 
+## Ask in plain English (Telegram)
+“How much did I spend on Swiggy this month?” · “Can I afford 5000 on shopping?” · “Show payments above 3000” · “What subscriptions do I have?” · “How much can I spend per day until salary?” · “Where did I overspend this week?” · “How much did I save last cycle?” · “Why is Starbucks categorised as Coffee?”
+Answers are computed by rules from the ledger (no AI); anything not understood gets examples instead of a guess.
+
 ## Telegram commands
 
 | Daily | Reviews | Plan | Data |
@@ -29,11 +33,11 @@ Send `/dashboard` to the bot, tap the link, then Add to Home Screen. Home shows 
 
 ```bash
 npm install
-npm test            # 127 deterministic tests, synthetic data only
+npm test            # 163 deterministic tests, synthetic data only
 npm run typecheck
 ```
 
-Deploying and connecting your accounts: [`docs/SETUP.md`](docs/SETUP.md) (≈30 minutes, one time).
+Deploying and connecting your accounts: `npm run setup` (guided, ≈10 minutes), then the Apps Script and iPhone steps in [`docs/SETUP.md`](docs/SETUP.md).
 
 ## Docs
 

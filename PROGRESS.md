@@ -3,7 +3,13 @@
 _Last updated: 2026-11-20_
 
 ## Current state
-**Phases 1–4 code complete and tested locally. Not deployed.** Nothing is connected to your real accounts yet.
+**Phases 1–4 complete, Phase 5 started. Tested locally. Not deployed.** GitHub push blocked (Claude's GitHub sign-in refused) — local commits waiting to be pushed. Nothing is connected to your real accounts yet.
+
+### Phase 5 (so far)
+- Plain-English questions in Telegram, answered by rules from the ledger (`src/ask.ts`); found and fixed a parsing bug where "over 2000 last month" read as ₹2,000 lakh.
+- `npm run setup`: guided deploy (D1, migrations, generated secrets, deploy, Telegram with automatic chat detection, plan settings) and `--check` health verification.
+- CI workflow (typecheck + tests).
+- Daily allowance rounded down to whole rupees.
 
 ### Phase 4 delivered
 Mobile dashboard (installable web app) served by the Worker with Telegram magic-link sign-in: Home, Spending (search/filter/fix/add cash), Plan (limit/caps/bills), Review, More (import, status, export, sign-out). See docs/DECISIONS ADR-010.
@@ -15,7 +21,7 @@ Salary-driven cycles, bills (manual + detected) with paid/due matching, Safe to 
 Statement import (Telegram document or API) with preview → Import/Cancel, one-to-one reconciliation against alerts, missed-alert detection, `not_in_statement` review, merge/unmerge/keep/remove, tap-to-categorise with "always" rules, self-transfer pairing, parser replay.
 
 ### Verified
-- 127 automated tests pass (`npm test`). Phase 4 adds: full sign-in flow (prefetch-safe, single use, expiry, rate limit), session expiry/revocation, X-PW protection, security headers/CSP, asset ETags, transaction paging/filters/totals, edits with audit, remove/restore, manual entry, dashboard import, review actions, per-endpoint query budget. Browser test (Chromium, iPhone 13/SE, light/dark) on the real Worker + local D1: all screens, no CSP violations or console errors, XSS payload rendered as text, no horizontal scroll. Earlier: Phase 3 adds: no double subtraction of paid bills, early/late salary boundaries, cap alert levels, recurring detection vs habits, reminder delivered once after 24 h, reviews' exact numbers and ranked actions, query budget for every new command and schedule. Earlier:, synthetic data only. Phase 2 covers scenarios 11, 12, 15, 16, 28 end-to-end through the Telegram webhook (mocked Telegram API), plus: every request ≤ 50 D1 queries, a 60-row statement finishing across cron runs exactly once, a crash mid-import resuming without duplicates, half-processed messages recovered.
+- 163 automated tests pass (`npm test`), including question parsing/answers and setup helpers (settings SQL round-trips through the app's config loader). `npm run setup -- --check` verified against the real local Worker. Earlier: 127 at Phase 4. Phase 4 adds: full sign-in flow (prefetch-safe, single use, expiry, rate limit), session expiry/revocation, X-PW protection, security headers/CSP, asset ETags, transaction paging/filters/totals, edits with audit, remove/restore, manual entry, dashboard import, review actions, per-endpoint query budget. Browser test (Chromium, iPhone 13/SE, light/dark) on the real Worker + local D1: all screens, no CSP violations or console errors, XSS payload rendered as text, no horizontal scroll. Earlier: Phase 3 adds: no double subtraction of paid bills, early/late salary boundaries, cap alert levels, recurring detection vs habits, reminder delivered once after 24 h, reviews' exact numbers and ranked actions, query budget for every new command and schedule. Earlier:, synthetic data only. Phase 2 covers scenarios 11, 12, 15, 16, 28 end-to-end through the Telegram webhook (mocked Telegram API), plus: every request ≤ 50 D1 queries, a 60-row statement finishing across cron runs exactly once, a crash mid-import resuming without duplicates, half-processed messages recovered.
 - `tsc --noEmit` clean.
 - Real Worker on local D1 (`wrangler dev`): both migrations apply; SMS → statement preview (1 match, 1 new) → commit (1 confirmed, 1 added) → re-upload (all skipped) → totals correct; 25-row import committed in chunks via the minute cron, total exact (₹325).
 - Found and fixed: Cloudflare Free allows only 50 D1 queries per request — statement commits (~7/row) and 50-alert Gmail batches would have failed in production; now chunked/limited and tested. Also: reversal SMS mentioning "failed" were discarded (Phase 1); statement row numbers shifted by blank lines; different-merchant same-amount rows could silently double count (now go to review).
