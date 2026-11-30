@@ -122,6 +122,9 @@ describe("chunked statement import", () => {
     await tap(buttons().find((b) => b.startsWith("ic:"))!).catch(() => undefined);
     failAfter = null;
     for (let i = 0; i < 40 && (await inner.first<{ status: string }>("SELECT status FROM import_jobs"))!.status === "committing"; i++) {
+      // The minute cron, a minute apart: the crashed chunk couldn't release its lease, which expires after 60 s.
+      const t = new Date(now.getTime() + (i + 1) * 61_000);
+      d.now = () => t;
       await cron(d, "* * * * *");
     }
     expect((await inner.first<{ status: string }>("SELECT status FROM import_jobs"))!.status).toBe("committed");

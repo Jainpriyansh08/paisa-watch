@@ -31,7 +31,7 @@ Classification: `src/classify.ts`. Self-transfers are detected from your name as
 | `obligations` | Tracked bills: name/pattern, expected amount ±%, due day, kind, counts-in-plan, status proposed/active/dismissed. |
 | `category_budgets` | Per-cycle caps per category (strict = loud on every payment over). |
 | `reminders` | One-off reminders (e.g. the 24-hour pause from `/afford`). |
-| `import_jobs` | Statement uploads: preview → committing (chunked) → committed. |
+| `import_jobs` | Statement uploads: preview → committing (chunked) → committed, or `failed` after 3 failed chunks in a row (`failures`). `lease_until` marks a chunk in progress. |
 | `pending_documents` | Statement PDFs from Gmail/Telegram waiting to be imported in the dashboard; content deleted once imported or dismissed. |
 | `goals` | Savings goals: target, date, already-saved amount, optional payee whose investments/transfers count toward it. |
 

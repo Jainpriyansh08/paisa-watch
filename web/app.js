@@ -522,6 +522,11 @@ async function doImport(input) {
       const c = await api(`/api/import/${r.jobId}/commit`, { method: "POST", allowError: true });
       if (c.ok && c.done) { await finishDoc(); const k = c.summary.committed; out.innerHTML = `<p>✅ Imported: ${k.linked} confirmed · ${k.created} added · ${k.review} to review.</p>`; return; }
       if (!c.ok) { out.innerHTML = `<p>${esc(c.error ?? "Import stopped")} — it will finish in the background if it was already started.</p>`; return; }
+      if (c.remaining === null) { // another run (the background job) is applying a chunk right now: wait, then ask again
+        out.innerHTML = '<p class="muted small">Importing…</p>';
+        await new Promise((res) => setTimeout(res, 3000));
+        continue;
+      }
       out.innerHTML = `<p class="muted small">Importing… ${c.remaining} row(s) left</p>`;
     }
   };

@@ -29,6 +29,7 @@ export interface ImportSummary {
   errors: Array<{ rowNo: number; reason: string }>;
   notInStatement: number;        // live rows in the period the statement doesn't contain
   committed?: CommitCounts;
+  error?: string;                // set when the job was stopped as 'failed'
 }
 
 export type CreateResult =
@@ -38,7 +39,8 @@ export type CreateResult =
 
 export type CommitResult =
   | { ok: true; done: true; summary: ImportSummary }
-  | { ok: true; done: false; processed: number; remaining: number }
+  /** remaining is null when another caller holds the job's lease (nothing was done; try again shortly). */
+  | { ok: true; done: false; processed: number; remaining: number | null }
   | { ok: false; error: string };
 
 interface PlannedRow { row: StatementRow; hash: string; match: Match | null; orphanRawId: string | null }
@@ -206,23 +208,55 @@ export async function previewJob(deps: Deps, jobId: string): Promise<CreateResul
   return { status: "preview", jobId, summary: p.summary };
 }
 
+/** A chunk holds the job for this long; a caller that finds it held does nothing (a crashed chunk's lease simply expires). */
+export const LEASE_MS = 60_000;
+/** Chunks that may throw before the job is stopped as 'failed'. */
+export const MAX_IMPORT_FAILURES = 3;
+
+/** Thrown by commitJob when this failure stopped the job for good (status 'failed'). `cause` is the original error. */
+export class ImportFailedError extends Error {
+  constructor(readonly jobId: string, cause: unknown) {
+    super(`Import ${jobId} failed: ${errorText(cause)}`, { cause });
+    this.name = "ImportFailedError";
+  }
+}
+
+const errorText = (e: unknown) => String((e as Error)?.message ?? e).slice(0, 500);
+
 /**
  * Step 2: apply, in chunks that fit the per-invocation query budget. The first call claims the job
  * (a double tap can't apply it twice); later calls — the minute cron or another API call — continue it.
  * Each chunk re-plans from the database, so progress survives crashes and nothing is applied twice.
+ * A chunk takes a short lease, so concurrent callers don't run the same job at once (they get
+ * `remaining: null` and should simply try again later). A job whose chunk throws MAX_IMPORT_FAILURES
+ * times in a row is stopped: status 'failed', content cleared; rows already applied stay.
  */
 export async function commitJob(deps: Deps, jobId: string, queryBudget = 45): Promise<CommitResult> {
   const c = counted(deps.db);
   const d: Deps = { ...deps, db: c.db, cache: { accounts: new Set() } };
+  const now = d.now();
   const claim = await d.db.run("UPDATE import_jobs SET status = 'committing' WHERE id = ? AND status = 'preview'", jobId);
-  const o = await openJob(d, jobId, ["committing"]);
-  if ("error" in o) return { ok: false, error: claim.changes ? o.error! : "Already committed or no longer open." };
-  if (!claim.changes && o.job.status !== "committing") return { ok: false, error: "Already committed." };
+  // The lease query (and the status check on a miss) go through the counted db, so the row loop below accounts for them.
+  const lease = await d.db.run(
+    "UPDATE import_jobs SET lease_until = ? WHERE id = ? AND status = 'committing' AND (lease_until IS NULL OR lease_until < ?)",
+    new Date(now.getTime() + LEASE_MS).toISOString(), jobId, now.toISOString());
+  if (!lease.changes) {
+    const j = await d.db.first<{ status: string }>("SELECT status FROM import_jobs WHERE id = ?", jobId);
+    if (j?.status === "committing") return { ok: true, done: false, processed: 0, remaining: null }; // another caller is on it
+    return { ok: false, error: j?.status === "failed" ? "This import failed and was stopped." : "Already committed or no longer open." };
+  }
 
-  const p = await plan(d, o.account, o.st, o.job.file_name, jobId);
-  const counts: CommitCounts = o.job.progress ? JSON.parse(o.job.progress) : { created: 0, linked: 0, review: 0, skipped: 0 };
+  let counts: CommitCounts = { created: 0, linked: 0, review: 0, skipped: 0 };
   let processed = 0;
+  let p: Plan;
   try {
+    const o = await openJob(d, jobId, ["committing"]);
+    if ("error" in o) {
+      await d.db.run("UPDATE import_jobs SET lease_until = NULL WHERE id = ?", jobId);
+      return { ok: false, error: claim.changes ? o.error! : "Already committed or no longer open." };
+    }
+    p = await plan(d, o.account, o.st, o.job.file_name, jobId);
+    if (o.job.progress) counts = JSON.parse(o.job.progress);
     for (const f of p.fresh) {
       if (c.used() + ROW_QUERY_COST + PLAN_QUERY_COST > queryBudget) break;
       const raw: RawInput = { source: "statement", sourceEventId: f.hash, subject: `import:${jobId}`, sender: o.job.file_name,
@@ -237,13 +271,22 @@ export async function commitJob(deps: Deps, jobId: string, queryBudget = 45): Pr
       processed++;
     }
   } catch (e) {
-    // Rows already applied are idempotent; the next run resumes from where this stopped.
-    await deps.db.run("UPDATE import_jobs SET progress = ? WHERE id = ?", JSON.stringify(counts), jobId);
+    // Rows already applied are idempotent; the next run resumes from where this stopped. One query, inside PLAN_QUERY_COST.
+    const r = await d.db.first<{ status: string }>(
+      `UPDATE import_jobs SET progress = ?, lease_until = NULL, failures = failures + 1,
+              status  = CASE WHEN failures + 1 >= ? THEN 'failed' ELSE status END,
+              content = CASE WHEN failures + 1 >= ? THEN NULL ELSE content END,
+              summary = CASE WHEN failures + 1 >= ? THEN json_set(COALESCE(summary, '{}'), '$.error', ?, '$.committed', json(?)) ELSE summary END
+        WHERE id = ? AND status = 'committing' RETURNING status`,
+      JSON.stringify(counts), MAX_IMPORT_FAILURES, MAX_IMPORT_FAILURES, MAX_IMPORT_FAILURES, errorText(e), JSON.stringify(counts), jobId,
+    ).catch(() => null); // the database itself may be what failed; the lease then just expires
+    if (r?.status === "failed") throw new ImportFailedError(jobId, e);
     throw e;
   }
   const remaining = p.fresh.length - processed;
   if (remaining > 0) {
-    await d.db.run("UPDATE import_jobs SET progress = ? WHERE id = ?", JSON.stringify(counts), jobId);
+    // A chunk that made progress clears the failure count: only consecutive failures stop a job.
+    await d.db.run(`UPDATE import_jobs SET progress = ?, lease_until = NULL${processed ? ", failures = 0" : ""} WHERE id = ?`, JSON.stringify(counts), jobId);
     return { ok: true, done: false, processed, remaining };
   }
 
@@ -257,7 +300,7 @@ export async function commitJob(deps: Deps, jobId: string, queryBudget = 45): Pr
   const summary: ImportSummary = { ...(preview?.summary ? JSON.parse(preview.summary) : p.summary), committed: counts };
   await deps.db.batch([
     ...flags,
-    stmt("UPDATE import_jobs SET status = 'committed', committed_at = ?, content = NULL, progress = NULL, summary = ? WHERE id = ?", nowIso, JSON.stringify(summary), jobId),
+    stmt("UPDATE import_jobs SET status = 'committed', committed_at = ?, content = NULL, progress = NULL, lease_until = NULL, summary = ? WHERE id = ?", nowIso, JSON.stringify(summary), jobId),
     stmt(`INSERT INTO audit_log (id, entity, entity_id, action, detail, actor, at) VALUES (?,?,?,?,?,?,?)`,
       d.newId(), "import_job", jobId, "committed", JSON.stringify(counts), "user", nowIso),
   ]);
@@ -269,7 +312,9 @@ export async function cancelJob(deps: Deps, jobId: string): Promise<boolean> {
   return r.changes > 0;
 }
 
-/** Jobs a cron run should continue. */
+/** Jobs a cron run should continue: not leased by another caller, healthiest first, then oldest. */
 export async function committingJobs(deps: Deps): Promise<Array<{ id: string; channel: string }>> {
-  return deps.db.all("SELECT id, channel FROM import_jobs WHERE status = 'committing' ORDER BY created_at LIMIT 1");
+  return deps.db.all(
+    "SELECT id, channel FROM import_jobs WHERE status = 'committing' AND (lease_until IS NULL OR lease_until < ?) ORDER BY failures, created_at LIMIT 1",
+    deps.now().toISOString());
 }

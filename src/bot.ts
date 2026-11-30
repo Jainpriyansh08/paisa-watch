@@ -234,7 +234,7 @@ async function onButton(d: AppDeps, data: string): Promise<ButtonResult> {
       if (!r.ok) return { toast: r.error, text: `⚠️ ${r.error}`, keyboard: [] };
       if (!r.done) {
         return { toast: "Importing…", keyboard: [], text:
-          `⏳ Importing: ${r.processed} done, ${r.remaining} to go. I'll finish in the background (a few rows a minute on the free plan) and message you when it's complete.` };
+          `⏳ Importing${r.remaining === null ? "…" : `: ${r.processed} done, ${r.remaining} to go.`} I'll finish in the background (a few rows a minute on the free plan) and message you when it's complete.` };
       }
       return { toast: "Imported", keyboard: [], text: importDoneText(r.summary) };
     }

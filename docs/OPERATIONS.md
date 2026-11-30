@@ -27,7 +27,7 @@ Telegram `/status`: ✅ ok · ⚠️ stale · ❌ error · ⚪ never seen, per s
 
 ## Self-healing
 - **Half-processed messages** (a request died after storing a message but before writing the ledger) are re-applied by the 10-minute maintenance job, so a payment can't get stuck behind the "already seen" check.
-- **Interrupted statement imports** stay `committing` and are resumed by the minute cron.
+- **Interrupted statement imports** stay `committing` and are resumed by the minute cron. A chunk holds a 60 s lease (`lease_until`) so the cron, the dashboard and the Telegram button never run the same job at once. An import whose chunk fails 3 times in a row is stopped as `failed` (error in its summary, file content cleared, rows already applied kept) and you get one Telegram message; send the file again to retry.
 
 ## Common fixes
 | Symptom | Fix |
