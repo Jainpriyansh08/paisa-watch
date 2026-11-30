@@ -35,6 +35,13 @@ Statement import (Telegram document or API) with preview → Import/Cancel, one-
 - Real SBI / IDFC statement headers (parser maps common column names; send a redacted sample if the preview can't find the table).
 - PDF statements (not built), real SMS formats (SBI assumed, IDFC savings guessed).
 
+## Review hardening (high-effort code review, 9 findings, all fixed)
+- SMS: real debits with an OTP/"don't share" footer are no longer dropped; "failed" only matches an actual failed transaction.
+- Salary guess skips money moved from your own other savings account.
+- Imports: 60 s lease stops two runs committing the same job; 3 failures in a row stop a job with one Telegram alert, so it can't block the queue (migration 0006).
+- Cycle review sent once per cycle; Gmail poller sent-cache capped to fit Script Properties; bad dashboard cursor returns 400; buffer and goal "0.00" accepted.
+- Verified: 185 unit tests, typecheck, local end-to-end 43/43.
+
 ## Decisions (Phase 4)
 - Telegram magic-link sign-in instead of passwords (ADR-010); dashboard is as safe as your Telegram account.
 - No framework/third-party code in the app; data never cached on the device.
@@ -55,4 +62,4 @@ Statement import (Telegram document or API) with preview → Import/Cancel, one-
 ## Next tasks
 1. Deploy (docs/SETUP.md), device-test the Shortcut, import one SBI statement.
 2. Send masked SMS samples + one redacted statement header (and an IDFC card PDF sample) → parser hardening, PDF support.
-3. Phase 5 (only if earned by real use): Gmail statement-attachment auto-import, PDF statements, goals, forecasting.
+3. After deploy: apply migration 0006 (`wrangler d1 migrations apply`), then forecasting only if real use asks for it.
