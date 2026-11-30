@@ -7,7 +7,7 @@ import { cycleSummary } from "./budget";
 import { loadConfig, type Config } from "./config";
 import type { Db } from "./db";
 import { sourceStatuses, touchSource } from "./health";
-import { cancelJob, commitJob, committingJobs, createImport, setImportAccount } from "./importer";
+import { cancelJob, commitJob, committingJobs, createImport, ImportFailedError, setImportAccount } from "./importer";
 import { ingest, type Deps, type Outcome } from "./ingest";
 import { buildTxnAlert, notifyOnce, retryFailed, type NotifyDeps } from "./notify";
 import { recoverOrphans, replayUnparsed, unmerge } from "./review";
@@ -226,7 +226,18 @@ export async function cron(d: AppDeps, cronExpr: string): Promise<void> {
     }
     const [job] = await committingJobs(ingestDeps(d, cfg));
     if (!job) return;
-    const r = await commitJob(ingestDeps(d, cfg), job.id, queryBudget(d) - 4 - due.length * 5);
+    let r: Awaited<ReturnType<typeof commitJob>>;
+    try {
+      r = await commitJob(ingestDeps(d, cfg), job.id, queryBudget(d) - 4 - due.length * 5);
+    } catch (e) {
+      // The job keeps its progress and is retried next minute; after too many failures it is stopped ('failed').
+      console.error("import chunk failed", job.id, (e as Error)?.stack ?? e);
+      if (e instanceof ImportFailedError) {
+        await notifyOnce(nd, `import-failed:${job.id}`, "import_failed", { level: "loud", text:
+          "⚠️ A statement import failed repeatedly and was stopped. Nothing more from that file will be applied; rows already imported stay. Send the file again to retry." });
+      }
+      return;
+    }
     if (r.ok && r.done) await notifyOnce(nd, `import:${job.id}`, "import_done", { level: "quiet", text: importDoneText(r.summary) });
     return;
   }
