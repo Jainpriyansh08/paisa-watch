@@ -164,6 +164,24 @@ describe("dashboard API", () => {
     expect(sw.totals).toEqual({ outflowPaise: expected!.s, count: expected!.n });
   });
 
+  it("rejects a malformed cursor with 400; a valid one still pages", async () => {
+    const c = await signIn();
+    for (let i = 0; i < 55; i++, now = new Date(now.getTime() + 3000)) await sms(F.sbiDebit(`${i + 1}`, "BLINKIT", `51234568${String(1000 + i)}`, "19Nov26"));
+    for (const bad of ["garbage", "2026-11-19", "2026-11-19|x|id-1", "2026-11-19|2026-11-20T12:00:00.000Z", "2026-11-19|2026-11-20T12:00:00.000Z|a b", "|||"]) {
+      const r = await get(`/api/transactions?cursor=${encodeURIComponent(bad)}`, c);
+      expect(r.status).toBe(400);
+      expect(await r.json()).toEqual({ error: "bad_request" });
+    }
+    const first = await (await get("/api/transactions", c)).json() as { items: Array<{ id: string }>; nextCursor: string };
+    expect(first.items).toHaveLength(50);
+    const r = await get(`/api/transactions?cursor=${encodeURIComponent(first.nextCursor)}`, c);
+    expect(r.status).toBe(200);
+    const second = await r.json() as { items: Array<{ id: string }>; nextCursor: string | null };
+    expect(second.items).toHaveLength(5);
+    expect(second.nextCursor).toBeNull();
+    expect(second.items.some((t) => first.items.some((f) => f.id === t.id))).toBe(false);
+  });
+
   it("detail shows provenance; edits are audited; void needs confirmation and can be restored", async () => {
     const c = await signIn();
     await sms(F.sbiDebit("350", "MOCK STORE", "512345678902", "19Nov26"));

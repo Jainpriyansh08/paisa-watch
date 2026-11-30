@@ -131,7 +131,23 @@ function loadSeen_() {
   Object.keys(seen).forEach(function (k) { if (seen[k] < cutoff) delete seen[k]; });
   return seen;
 }
-function saveSeen_(seen) { props_().setProperty('SEEN', JSON.stringify(seen)); }
+/**
+ * A Script Property value is limited to ~9 KB, so keep only the newest SEEN_MAX ids (~33 bytes each).
+ * Never throws: losing the cache only means a few alerts are re-sent, which the Worker ignores.
+ */
+var SEEN_MAX = 200;
+function saveSeen_(seen) {
+  try {
+    var keep = {};
+    Object.keys(seen)
+      .sort(function (a, b) { return seen[b] - seen[a]; })
+      .slice(0, SEEN_MAX)
+      .forEach(function (k) { keep[k] = seen[k]; });
+    props_().setProperty('SEEN', JSON.stringify(keep));
+  } catch (e) {
+    console.warn('could not save sent-message cache: ' + e);
+  }
+}
 
 /** Independent failure channel: if the Worker is unreachable for 3 polls in a row, email yourself once. */
 function trackHealth_(ok) {

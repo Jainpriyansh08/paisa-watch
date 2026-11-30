@@ -261,7 +261,9 @@ export async function cron(d: AppDeps, cronExpr: string): Promise<void> {
   }
   // slot 2: close the previous cycle once the new one has clearly started, and look for new recurring bills (daily).
   const cur = await resolveCycle(d.db, cfg, today);
-  if (cur.startSource === "salary" || diffDays(today, cur.start) >= cfg.salaryWindowDays) {
+  // An expected (no salary yet) boundary can still move while the salary window is open, including on its
+  // last day, so only review it once the window has fully passed; otherwise a late salary means a second review.
+  if (cur.startSource === "salary" || diffDays(today, cur.start) > cfg.salaryWindowDays) {
     const prevStart = addDays(cur.start, -1);
     const seen = await d.db.first("SELECT 1 AS x FROM notification_events WHERE dedupe_key = ?", `cycle-review:${cur.start}`);
     const prev = await resolveCycle(d.db, cfg, prevStart);

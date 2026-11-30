@@ -336,7 +336,8 @@ async function renderBudget() {
     };
   });
   $("#save-plan").onclick = async () => {
-    const l = toPaise($("#limit").value), b = $("#buffer").value.trim() === "0" ? 0 : toPaise($("#buffer").value);
+    const bufRaw = $("#buffer").value.replace(/[₹,\s]/g, ""); // "0", "0.00", "₹0" all mean no buffer
+    const l = toPaise($("#limit").value), b = /^(\d+\.?\d*|\.\d+)$/.test(bufRaw) && Number(bufRaw) === 0 ? 0 : toPaise($("#buffer").value);
     if (!l || b === null) return toast("Enter valid amounts");
     await api("/api/settings", { method: "POST", json: { cycleLimitPaise: l, bufferPaise: b } }); toast("Plan saved"); renderBudget();
   };

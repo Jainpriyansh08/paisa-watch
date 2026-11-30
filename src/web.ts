@@ -127,7 +127,9 @@ export async function handleWeb(req: Request, d: AppDeps): Promise<Response | nu
     const filterSql = where.join(" AND "), filterParams = [...params];
     const cursor = q.get("cursor");
     if (cursor) {
-      const [cd, cf, ci] = cursor.split("|");
+      const m = /^(\d{4}-\d{2}-\d{2})\|(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))\|([\w-]+)$/.exec(cursor);
+      if (!m) return json({ error: "bad_request" }, 400);
+      const [, cd, cf, ci] = m;
       where.push("(t.txn_date, t.first_seen_at, t.id) < (?, ?, ?)"); params.push(cd, cf, ci);
     }
     const rows = await d.db.all<{ id: string; txn_date: string; first_seen_at: string }>(
