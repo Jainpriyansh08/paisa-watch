@@ -325,7 +325,8 @@ async function renderBudget() {
   view.querySelectorAll("[data-goal]").forEach((g) => {
     g.querySelector("[data-gsave]").onclick = async () => {
       const v = g.querySelector("[data-gsaved]").value.trim();
-      const saved = v === "0" || v === "" ? 0 : toPaise(v);
+      const vRaw = v.replace(/[₹,\s]/g, ""); // "", "0", "0.00", "₹0" all mean nothing saved yet
+      const saved = vRaw === "" || (/^(\d+\.?\d*|\.\d+)$/.test(vRaw) && Number(vRaw) === 0) ? 0 : toPaise(v);
       if (saved === null) return toast("Enter a valid amount");
       await api(`/api/goals/${encodeURIComponent(g.dataset.goal)}`, { method: "POST", json: { savedPaise: saved, pattern: g.querySelector("[data-gpattern]").value } });
       toast("Goal updated"); renderBudget();
