@@ -88,8 +88,12 @@ export async function processParsed(rawEventId: string, raw: RawInput, parsed: P
   let cat = categorise(merchant, kind, cfg, rules);
   if (cat.kind) kind = cat.kind;
   // A large credit into savings is almost certainly salary even before the employer name is configured.
+  // …unless the same amount just left another of your own accounts: then it's a transfer, not salary.
   if (kind === "income" && cat.category !== "Salary" && cat.source !== "user_rule" && p.accountKind === "savings"
-      && p.amountPaise >= Math.round(cfg.expectedSalaryPaise * 0.8)) {
+      && p.amountPaise >= Math.round(cfg.expectedSalaryPaise * 0.8)
+      && !(await db.first(`SELECT 1 AS x FROM transactions t JOIN accounts a ON a.id = t.account_id WHERE a.kind = 'savings' AND t.account_id != ?
+            AND t.direction = 'debit' AND t.amount_paise = ? AND t.status != 'void' AND t.txn_date BETWEEN date(?, '-1 day') AND date(?, '+1 day') LIMIT 1`,
+            accountId, p.amountPaise, p.txnDate, p.txnDate))) {
     cat = { bucket: "income", category: "Salary", source: "salary_heuristic" };
   }
 

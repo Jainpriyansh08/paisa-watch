@@ -49,6 +49,12 @@ describe("SMS", () => {
   it("failed UPI is ignored (scenario 9)", () => {
     expect(parseSms("SBI", "Dear UPI user, your transaction of Rs.20 from A/C X0003 has failed. Ref 512345678905 -SBI").type).toBe("ignored");
   });
+  it("real debits with an OTP/PIN footer or a failure disclaimer are still recorded", () => {
+    expect(txn(parseSms("VM-SBIUPI", F.sbiDebit("500.0", "MOCK MART", "512345678930") + " Never share your OTP/PIN with anyone."))).toMatchObject({ amountPaise: 50000, reference: "512345678930" });
+    expect(txn(parseSms("JD-IDFCFB", F.idfcSavingsSms("debited", "2,000.00", "IMPS Ref No 612345678931 Report unsuccessful transactions to 1800-10-888")))).toMatchObject({ amountPaise: 200000 });
+    expect(parseSms("SBI", "Your UPI payment of Rs 75 to MOCK was declined due to insufficient balance -SBI").type).toBe("ignored");
+    expect(parseSms("SBI", "Use OTP 482913 for your transaction of Rs 500 at MOCK. Valid 3 mins -SBI").type).toBe("ignored");
+  });
   it("OTP messages are ignored and flagged for redaction", () => {
     const r = parseSms("SBI", "123456 is your OTP for txn of Rs 500 at MOCK. Do not share. -SBI");
     expect(r).toMatchObject({ type: "ignored", reason: "secret_content", redact: true });

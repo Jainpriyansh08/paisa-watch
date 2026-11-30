@@ -1,9 +1,9 @@
 import type { Config } from "./config";
 import { stmt, type Db } from "./db";
 
-interface T { id: string; account_id: string; direction: string; amount_paise: number; txn_date: string; kind: string; category: string; pair_txn_id: string | null; acct_kind: string }
+interface T { id: string; account_id: string; direction: string; amount_paise: number; txn_date: string; kind: string; category: string; category_source: string; pair_txn_id: string | null; acct_kind: string }
 
-const LOAD = `SELECT t.id, t.account_id, t.direction, t.amount_paise, t.txn_date, t.kind, t.category, t.pair_txn_id, a.kind AS acct_kind
+const LOAD = `SELECT t.id, t.account_id, t.direction, t.amount_paise, t.txn_date, t.kind, t.category, t.category_source, t.pair_txn_id, a.kind AS acct_kind
   FROM transactions t JOIN accounts a ON a.id = t.account_id`;
 
 /**
@@ -23,7 +23,8 @@ export async function pairTransfers(db: Db, _cfg: Config, txnId: string, deps: {
     t.account_id, otherDirection, t.amount_paise, t.txn_date, t.txn_date, t.txn_date);
   if (!candidates.length) return;
 
-  const isNonSalaryIncome = (x: T) => x.kind === "income" && x.category !== "Salary";
+  // A credit only *guessed* to be salary (by size) can still turn out to be your own transfer arriving first.
+  const isNonSalaryIncome = (x: T) => x.kind === "income" && (x.category !== "Salary" || x.category_source === "salary_heuristic");
   const debit = (x: T, y: T) => (x.direction === "debit" ? x : y);
   const credit = (x: T, y: T) => (x.direction === "credit" ? x : y);
 

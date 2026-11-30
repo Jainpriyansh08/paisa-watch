@@ -4,6 +4,10 @@ import type { ParseResult, ParsedTxn } from "../types";
 
 /** Never store or process one-time passwords or similar secrets. */
 const SECRET = /\bOTP\b|one[\s-]?time password|verification code|\bCVV\b|\bMPIN\b|\bUPI PIN\b/i;
+/** Messages that deliver a code ("123456 is your OTP", "OTP for txn …") — always secret. */
+const OTP_DELIVERY = /\b\d{4,8}\b[^.]{0,30}\b(is|as) (your|the)\b[^.]{0,20}\b(otp|one[\s-]?time password|verification code)|\b(otp|one[\s-]?time password|verification code)\b[^.]{0,15}\b(is|:)\s*\d{4,8}|\botp for\b/i;
+/** A transaction that did not go through — not a disclaimer that merely mentions failure. */
+const FAILED = /\b(transaction|txn|payment|transfer|request)\b.{0,60}?\b(has|have|was|is)\s+(failed|declined|unsuccessful)\b|\b(failed|declined|unsuccessful)\s+(transaction|txn|payment)\s+(of|for)\b/i;
 
 const AMT = String.raw`(?:Rs\.?|INR|₹)?\s*([\d,]+(?:\.\d{1,2})?)`;
 
@@ -32,8 +36,13 @@ function isIdfc(sender: string, text: string): boolean {
 export function parseSms(senderIn: string | null | undefined, body: string): ParseResult {
   const sender = senderIn ?? "";
   const text = body.replace(/\s+/g, " ").trim();
-  if (SECRET.test(text)) return { type: "ignored", parser: "sms_guard", reason: "secret_content", redact: true };
-  if (/fail(ed|ure)?|declined|unsuccessful/i.test(text) && !/revers|refund/i.test(text)) {
+  // Real debit/credit alerts often end with "Never share your OTP/PIN" or mention failed transactions in a
+  // disclaimer — those must still be recorded. Only messages that are *about* an OTP / a failure are dropped.
+  const moneyMoved = /\b(debited|credited)\b\s+(?:by|with|for)?\s*(?:Rs\.?|INR|₹)?\s*[\d,]+/i.test(text);
+  if (SECRET.test(text) && (!moneyMoved || OTP_DELIVERY.test(text))) {
+    return { type: "ignored", parser: "sms_guard", reason: "secret_content", redact: true };
+  }
+  if (FAILED.test(text) && !/revers|refund/i.test(text)) {
     return { type: "ignored", parser: "sms_guard", reason: "failed_transaction" };
   }
 

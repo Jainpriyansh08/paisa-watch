@@ -226,6 +226,25 @@ describe("self-transfers", () => {
   });
 });
 
+describe("salary guess vs own transfers", () => {
+  it("a large credit matching a debit from another own account is a transfer, not salary (either arrival order)", async () => {
+    await sms(F.sbiDebit("250000", "TEST USER", "512345678960"));
+    await sms(F.idfcSavingsSms("credited", "2,50,000.00", "IMPS Ref No 612345678961", "19/11/26"), "JD-IDFCFB");
+    expect((await rows()).map((x) => x.kind)).toEqual(["transfer", "transfer"]);
+    expect(await db.first("SELECT COUNT(*) AS n FROM transactions WHERE category = 'Salary'")).toEqual({ n: 0 });
+  });
+  it("credit first, unnamed debit later: the salary guess is undone by pairing review", async () => {
+    await sms(F.idfcSavingsSms("credited", "2,50,000.00", "IMPS Ref No 612345678962", "19/11/26"), "JD-IDFCFB");
+    expect((await rows())[0]).toMatchObject({ kind: "income", category: "Salary" });
+    await sms(F.sbiDebit("250000", "SOMEONE", "512345678963"));
+    await tg({ message: { chat: { id: 999 }, text: "/review" } });
+    const t = lastButtons().find((b) => b.startsWith("t:"));
+    expect(t).toBeDefined();
+    await tap(t!);
+    expect((await rows()).map((x) => x.kind)).toEqual(["transfer", "transfer"]);
+  });
+});
+
 describe("parser replay", () => {
   it("re-parses stored unparsed messages without live alerts", async () => {
     await db.run(`INSERT INTO raw_events (id, source, source_event_id, sender, body, received_at, ingested_at, live, status, parser, detail)
