@@ -39,5 +39,10 @@ No AI provider receives data. Any future AI categorisation would send merchant n
 - Removing a payment from totals needs explicit confirmation and is reversible (restore / undo merge); all edits are in `audit_log`.
 - More → "Sign out everywhere" revokes every session.
 
+## Statement PDFs
+- PDF passwords are typed only in the dashboard, used in memory by pdf.js on your device, cleared after opening, and never stored or transmitted (browser test checks every request).
+- Waiting PDFs are stored in D1 only until imported/dismissed, then the content is deleted. Listing endpoints never include file content; downloading needs a session.
+- The Gmail poller sends statement PDFs signed with the same HMAC as alerts.
+
 ## Known gaps
 No at-rest encryption beyond Cloudflare's own. The sign-in link appears in your Telegram chat history (single-use and expired after 10 minutes).

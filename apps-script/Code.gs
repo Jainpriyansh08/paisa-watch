@@ -39,6 +39,7 @@ function poll() {
     else ok = false;
   }
   saveSeen_(seen);
+  try { pollStatements(); } catch (e) { console.warn('statement scan failed: ' + e); } // never blocks payment alerts
   trackHealth_(ok);
 }
 
@@ -59,6 +60,32 @@ function backfill(afterDate) {
   Logger.log('sent ' + msgs.length + ' messages from thread offset ' + start + ' — run again to continue');
 }
 
+/**
+ * Monthly statement PDFs (often password-protected) are forwarded as-is. The Worker keeps them until you
+ * import them in the dashboard, where the PDF is opened on your phone — its password never reaches the server.
+ * Adjust STATEMENT_QUERY if your bank's statement emails come from another address.
+ */
+var STATEMENT_QUERY = 'has:attachment filename:pdf newer_than:7d (from:idfcfirstbank.com OR from:sbi.co.in) (statement OR e-statement OR "account summary")';
+
+function pollStatements() {
+  var p = props_();
+  var done = JSON.parse(p.getProperty('STATEMENTS_SENT') || '{}');
+  var cutoff = Date.now() - 30 * 86400000;
+  Object.keys(done).forEach(function (k) { if (done[k] < cutoff) delete done[k]; });
+  GmailApp.search(STATEMENT_QUERY, 0, 10).forEach(function (th) {
+    th.getMessages().forEach(function (m) {
+      m.getAttachments({ includeInlineImages: false }).forEach(function (a, i) {
+        var key = m.getId() + ':' + i;
+        if (done[key] || a.getContentType() !== 'application/pdf' || a.getSize() > 1400000) return;
+        var res = send_({ fileName: a.getName(), subject: m.getSubject(), from: m.getFrom(), receivedAt: m.getDate().toISOString(),
+          contentB64: Utilities.base64Encode(a.getBytes()) }, '/v1/ingest/document');
+        if (res.ok || res.code === 422) done[key] = Date.now(); // 422 = not a usable PDF; don't retry forever
+      });
+    });
+  });
+  p.setProperty('STATEMENTS_SENT', JSON.stringify(done));
+}
+
 function collect_(query, start, max) {
   var out = [];
   var threads = GmailApp.search(query, start, max);
@@ -76,7 +103,7 @@ function collect_(query, start, max) {
   return out;
 }
 
-function send_(payload) {
+function send_(payload, path) {
   var p = props_();
   var url = p.getProperty('WORKER_URL'), secret = p.getProperty('GMAIL_HMAC_SECRET');
   if (!url || !secret) throw new Error('Set WORKER_URL and GMAIL_HMAC_SECRET in Script properties');
@@ -86,7 +113,7 @@ function send_(payload) {
     return ('0' + (b & 0xff).toString(16)).slice(-2);
   }).join('');
   try {
-    var r = UrlFetchApp.fetch(url.replace(/\/$/, '') + '/v1/ingest/gmail', {
+    var r = UrlFetchApp.fetch(url.replace(/\/$/, '') + (path || '/v1/ingest/gmail'), {
       method: 'post', contentType: 'application/json', payload: body, muteHttpExceptions: true,
       headers: { 'x-pw-timestamp': ts, 'x-pw-signature': sig }
     });

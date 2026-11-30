@@ -17,7 +17,7 @@ Telegram commands, statement files, buttons ◄───────────
 | Stack | TypeScript Worker, D1, Apps Script, iOS Shortcuts, Telegram Bot API. |
 
 ## Dashboard
-Send `/dashboard` to the bot, tap the link, then Add to Home Screen. Home shows Safe to Spend and how it's calculated; Spending lets you search, fix and add payments; Plan edits your limit, caps and bills.
+Send `/dashboard` to the bot, tap the link, then Add to Home Screen. Home shows Safe to Spend and how it's calculated; Spending lets you search, fix and add payments; Plan edits your limit, caps, bills and savings goals; More imports statements — including password-protected PDFs, read on your phone so the password never leaves it.
 
 ## Ask in plain English (Telegram)
 “How much did I spend on Swiggy this month?” · “Can I afford 5000 on shopping?” · “Show payments above 3000” · “What subscriptions do I have?” · “How much can I spend per day until salary?” · “Where did I overspend this week?” · “How much did I save last cycle?” · “Why is Starbucks categorised as Coffee?”
@@ -33,7 +33,7 @@ Answers are computed by rules from the ledger (no AI); anything not understood g
 
 ```bash
 npm install
-npm test            # 163 deterministic tests, synthetic data only
+npm test            # 174 deterministic tests, synthetic data only
 npm run typecheck
 ```
 

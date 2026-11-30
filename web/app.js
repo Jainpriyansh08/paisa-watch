@@ -1,4 +1,6 @@
-// Paisa Watch dashboard. Plain ES modules, no framework, no third-party code.
+// Paisa Watch dashboard. Plain ES modules, no framework. The only third-party code is pdf.js
+// (Mozilla, Apache-2.0), loaded on demand to read statement PDFs on this device.
+import { extractPages, pdfToRows, rowsToTsv } from "./pdfrows.js";
 // Every dynamic value is inserted through esc() — never trust merchant names or bank text.
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -74,7 +76,7 @@ function renderLogin() {
 
 // ---------- home ----------
 async function renderHome() {
-  const { summary: s, sources } = await api("/api/summary");
+  const [{ summary: s, sources }, goals] = await Promise.all([api("/api/summary"), api("/api/goals")]);
   const stale = sources.filter((x) => x.state === "stale" || x.state === "error");
   $("#banner").textContent = stale.length ? `⚠️ ${stale.map((x) => x.source).join(", ")} ${stale.length > 1 ? "are" : "is"} not syncing — totals may be incomplete. See More → Status.` : "";
   setBadge(s.openReview);
@@ -114,6 +116,9 @@ async function renderHome() {
         <a class="row link-row" href="#/txns?category=${encodeURIComponent(c.category)}&from=${s.cycle.start}&to=${s.cycle.end}">
           <span>${esc(c.category)} <span class="muted small">${c.count}</span></span><span class="amount">${rupees(c.paise)}</span></a>`).join("") || '<p class="muted small">No spending yet this cycle.</p>'}
     </section>
+    ${goals.items.length ? `<a class="card link-card" href="#/budget"><h2>Goals</h2>${goals.items.map((g) => `
+      <div><div class="row"><span>${esc(g.name)}</span><span class="amount">${g.pct}% <span class="muted small">${rupees(g.progressPaise)} / ${rupees(g.target_paise)}</span></span></div>
+      <div class="bar"><i data-w="${g.pct}"></i></div></div>`).join("")}</a>` : ""}
     ${s.incomePaise ? `<section class="card"><h2>Income & savings</h2>
       <div class="row"><span>Income</span><span class="amount">${rupees(s.incomePaise)}</span></div>
       <div class="row"><span>Kept so far (income − spent)</span><span class="amount">${rupees(s.incomePaise - s.outflowPaise)}</span></div>
@@ -272,7 +277,7 @@ function openAddSheet() {
 
 // ---------- plan: limit, buffer, caps, bills ----------
 async function renderBudget() {
-  const [m, { summary: s }, bills] = await Promise.all([getMeta(true), api("/api/summary"), api("/api/bills")]);
+  const [m, { summary: s }, bills, goals] = await Promise.all([getMeta(true), api("/api/summary"), api("/api/bills"), api("/api/goals")]);
   view.innerHTML = `
     <section class="card"><h2>Your plan per salary cycle</h2>
       <label for="limit">Spending plan (bills + everyday), ₹</label><input id="limit" inputmode="decimal" value="${m.settings.cycleLimitPaise / 100}">
@@ -293,8 +298,43 @@ async function renderBudget() {
       <label for="bill-name">Payee as it appears on the payment</label><input id="bill-name" placeholder="e.g. LANDLORD NAME, FIBE, NETFLIX" maxlength="60">
       <div class="toolbar"><input id="bill-amt" inputmode="decimal" placeholder="₹ amount" class="grow"><input id="bill-day" inputmode="numeric" placeholder="Day (1–31)" class="grow"></div>
       <div class="actions"><button class="secondary" id="add-bill">Add bill</button></div>
+    </section>
+    <section class="card"><h2>Savings goals</h2>
+      ${goals.items.map((g) => `<div class="goal" data-goal="${esc(g.id)}">
+        <div class="row"><span><b>${esc(g.name)}</b><br><span class="small muted">${g.target_date ? `by ${esc(shortDate(g.target_date))} ${esc(g.target_date.slice(0, 4))}` : "no deadline"}${g.monthlyNeededPaise !== null ? ` · ~${rupees(g.monthlyNeededPaise)}/month needed` : ""}</span></span>
+          <span class="amount">${rupees(g.progressPaise)} <span class="muted small">/ ${rupees(g.target_paise)}</span></span></div>
+        <div class="bar"><i data-w="${g.pct}"></i></div>
+        <details><summary class="small">Update</summary>
+          <label for="gs-${esc(g.id)}">Already saved (outside tracked payments), ₹</label><input id="gs-${esc(g.id)}" data-gsaved inputmode="decimal" value="${g.saved_paise / 100}">
+          <label for="gp-${esc(g.id)}">Count investments/transfers to this payee</label><input id="gp-${esc(g.id)}" data-gpattern value="${esc(g.pattern ?? "")}" placeholder="e.g. ZERODHA, GROWW, your savings a/c name" maxlength="60">
+          ${g.contributedPaise ? `<p class="small muted">${rupees(g.contributedPaise)} counted from payments since the goal was set.</p>` : ""}
+          <div class="actions"><button class="secondary" data-gsave>Save</button><button class="danger" data-garchive>Remove goal</button></div>
+        </details></div>`).join("") || '<p class="muted small">e.g. an emergency fund of 6 months of costs. Progress counts investments or transfers to a payee you choose — nothing is guessed.</p>'}
+      <label for="goal-name">New goal</label><input id="goal-name" placeholder="Emergency fund" maxlength="60">
+      <div class="toolbar"><input id="goal-amt" inputmode="decimal" placeholder="Target ₹" class="grow"><input id="goal-date" type="month" class="grow" aria-label="Target month"></div>
+      <div class="actions"><button class="secondary" id="add-goal">Add goal</button></div>
     </section>`;
   applyWidths(view);
+  $("#add-goal").onclick = async () => {
+    const a = toPaise($("#goal-amt").value);
+    if (!$("#goal-name").value.trim() || !a) return toast("Enter a name and a target amount");
+    const r = await api("/api/goals", { method: "POST", allowError: true, json: { name: $("#goal-name").value.trim(), targetPaise: a, targetDate: $("#goal-date").value || undefined } });
+    if (!r.ok) return toast("Check the target month — it must be in the future");
+    toast("Goal added"); renderBudget();
+  };
+  view.querySelectorAll("[data-goal]").forEach((g) => {
+    g.querySelector("[data-gsave]").onclick = async () => {
+      const v = g.querySelector("[data-gsaved]").value.trim();
+      const saved = v === "0" || v === "" ? 0 : toPaise(v);
+      if (saved === null) return toast("Enter a valid amount");
+      await api(`/api/goals/${encodeURIComponent(g.dataset.goal)}`, { method: "POST", json: { savedPaise: saved, pattern: g.querySelector("[data-gpattern]").value } });
+      toast("Goal updated"); renderBudget();
+    };
+    g.querySelector("[data-garchive]").onclick = async () => {
+      if (!confirm("Remove this goal?")) return;
+      await api(`/api/goals/${encodeURIComponent(g.dataset.goal)}`, { method: "POST", json: { archive: true } }); renderBudget();
+    };
+  });
   $("#save-plan").onclick = async () => {
     const l = toPaise($("#limit").value), b = $("#buffer").value.trim() === "0" ? 0 : toPaise($("#buffer").value);
     if (!l || b === null) return toast("Enter valid amounts");
@@ -352,12 +392,19 @@ async function renderReview() {
 
 // ---------- more: import, status, data ----------
 async function renderMore() {
-  const [m, st, imports] = await Promise.all([getMeta(true), api("/api/status"), api("/api/imports")]);
+  const [m, st, imports, docs] = await Promise.all([getMeta(true), api("/api/status"), api("/api/imports"), api("/api/documents")]);
   const icon = { ok: "✅", stale: "⚠️", never: "⚪", error: "❌" };
   view.innerHTML = `
     <section class="card"><h2>Import a statement</h2>
-      <p class="small muted">CSV or the .xls download from net banking. You'll see a preview before anything is saved.</p>
-      <input type="file" id="file" accept=".csv,.tsv,.txt,.xls,text/csv" aria-label="Statement file">
+      ${docs.items.length ? `<p class="small"><b>Waiting to import</b></p>${docs.items.map((x) => `<div class="row"><span>📄 ${esc(x.file_name ?? "statement.pdf")}<br><span class="small muted">${x.source === "gmail" ? "from email" : "sent to the bot"} · ${esc(x.received_at.slice(0, 10))}</span></span>
+        <span class="amount"><button class="secondary" data-doc="${esc(x.id)}" data-name="${esc(x.file_name ?? "statement.pdf")}">Import</button><button class="icon-btn" data-dismiss="${esc(x.id)}" aria-label="Dismiss ${esc(x.file_name ?? "statement")}">✕</button></span></div>`).join("")}` : ""}
+      <p class="small muted">PDF, CSV or the .xls download from net banking. PDFs are read on this device — a password, if any, never leaves it. You'll see a preview before anything is saved.</p>
+      <input type="file" id="file" accept=".pdf,.csv,.tsv,.txt,.xls,application/pdf,text/csv" aria-label="Statement file">
+      <div id="pdf-pass-box" hidden>
+        <label for="pdf-pass">PDF password</label>
+        <input type="password" id="pdf-pass" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <p id="pdf-pass-msg" class="small muted">Used only here to open the file. Not saved, not sent.</p>
+      </div>
       <label for="imp-acct">Account (if not detected)</label>
       <select id="imp-acct" class="full"><option value="">Detect automatically</option>${m.accounts.filter((a) => a.id !== "cash").map((a) => `<option>${esc(a.id)}</option>`).join("")}</select>
       <div class="actions"><button class="primary" id="upload">Preview</button></div>
@@ -375,7 +422,23 @@ async function renderMore() {
       <p class="small muted">${st.activeSessions} signed-in device(s).</p>
       <div class="actions"><button class="secondary" id="logout">Sign out</button><button class="danger" id="logout-all">Sign out everywhere</button></div>
     </section>`;
-  $("#upload").onclick = () => doImport();
+  $("#file").onchange = () => { pendingImport = null; $("#pdf-pass-box").hidden = true; $("#pdf-pass").value = ""; };
+  $("#upload").onclick = async () => {
+    if (pendingImport) return doImport(pendingImport); // retry the same PDF with the password just typed
+    const f = $("#file").files[0];
+    if (!f) return toast("Choose a file first");
+    if (f.size > 2 * 1024 * 1024) return toast("File is larger than 2 MB");
+    await doImport({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()), docId: null });
+  };
+  view.querySelectorAll("[data-doc]").forEach((b) => (b.onclick = async () => {
+    const res = await fetch(`/api/documents/${encodeURIComponent(b.dataset.doc)}/file`, { credentials: "same-origin" });
+    if (!res.ok) return toast("That file is no longer available");
+    await doImport({ name: b.dataset.name, bytes: new Uint8Array(await res.arrayBuffer()), docId: b.dataset.doc });
+  }));
+  view.querySelectorAll("[data-dismiss]").forEach((b) => (b.onclick = async () => {
+    if (!confirm("Dismiss this statement without importing? The file will be deleted.")) return;
+    await api(`/api/documents/${encodeURIComponent(b.dataset.dismiss)}/dismiss`, { method: "POST" }); renderMore();
+  }));
   $("#logout").onclick = async () => { await api("/api/logout", { method: "POST" }); location.hash = "#/"; renderLogin(); };
   $("#logout-all").onclick = async () => { if (!confirm("Sign out on every device?")) return; await api("/api/logout-all", { method: "POST" }); location.hash = "#/"; renderLogin(); };
 }
@@ -393,24 +456,71 @@ function importSummaryHtml(s) {
   </div>`;
 }
 
-async function doImport() {
-  const f = $("#file").files[0], out = $("#import-result");
-  if (!f) return toast("Choose a file first");
-  if (f.size > 2 * 1024 * 1024) return toast("File is larger than 2 MB");
+const isPdfBytes = (b) => b[0] === 0x25 && b[1] === 0x50 && b[2] === 0x44 && b[3] === 0x46;
+let pdfjsLib = null;
+async function loadPdfjs() {
+  if (!pdfjsLib) {
+    pdfjsLib = await import("/vendor/pdf.min.mjs");
+    pdfjsLib.GlobalWorkerOptions.workerSrc = "/vendor/pdf.worker.min.mjs";
+  }
+  return pdfjsLib;
+}
+
+/** PDF → statement rows, entirely in the browser. Returns TSV text, or null while waiting for a password. */
+async function pdfToTsv(bytes, out) {
+  const pass = $("#pdf-pass");
+  out.innerHTML = '<p class="muted small">Opening PDF…</p>';
+  const r = await extractPages(await loadPdfjs(), bytes.slice(), pass.value);
+  if (r.needsPassword) {
+    $("#pdf-pass-box").hidden = false;
+    $("#pdf-pass-msg").textContent = r.wrongPassword ? "That password didn't open it — try again." : "This PDF is password-protected. Used only here to open it; not saved, not sent.";
+    $("#pdf-pass-msg").className = r.wrongPassword ? "small bad-text" : "small muted";
+    out.innerHTML = '<p class="small">Enter the PDF password above, then press Preview again.</p>';
+    pass.focus();
+    return null;
+  }
+  pass.value = ""; // forget the password as soon as the file is open
+  $("#pdf-pass-box").hidden = true;
+  const { rows, headerFound } = pdfToRows(r.pages);
+  if (!headerFound) {
+    pendingImport = null;
+    out.innerHTML = '<p class="bad-text">Couldn\'t find a transaction table in this PDF (looked for Date, Description and Debit/Credit or Amount columns). If it\'s a statement, send a redacted first page so the layout can be supported.</p>';
+    return null;
+  }
+  return rowsToTsv(rows);
+}
+
+let pendingImport = null;
+async function doImport(input) {
+  const out = $("#import-result");
+  let body = input.bytes, filename = input.name;
+  if (isPdfBytes(input.bytes)) {
+    pendingImport = input;
+    const tsv = await pdfToTsv(input.bytes, out);
+    if (tsv === null) return; // waiting for a password: the next Preview retries pendingImport
+    body = new TextEncoder().encode(tsv);
+    filename = `${input.name}.tsv`;
+  }
+  pendingImport = null;
   out.innerHTML = '<p class="muted small">Reading…</p>';
-  const qs = new URLSearchParams({ filename: f.name }); if ($("#imp-acct").value) qs.set("account", $("#imp-acct").value);
-  const r = await api(`/api/import?${qs}`, { method: "POST", body: await f.arrayBuffer() });
+  const qs = new URLSearchParams({ filename }); if ($("#imp-acct").value) qs.set("account", $("#imp-acct").value);
+  const r = await api(`/api/import?${qs}`, { method: "POST", body });
   if (r.status === "error") { out.innerHTML = `<p class="bad-text">${esc(r.error)}</p>`; return; }
   if (r.status === "needs_account") { out.innerHTML = `<p>Couldn't tell which account this is. Pick one above and press Preview again.</p>`; await api(`/api/import/${r.jobId}/cancel`, { method: "POST" }); return; }
   const nothing = r.summary.matched + r.summary.newRows + r.summary.review === 0;
   out.innerHTML = `${importSummaryHtml(r.summary)}<div class="actions">${nothing ? "" : `<button class="primary" id="commit">Import</button>`}<button class="secondary" id="cancel">${nothing ? "Close" : "Cancel"}</button></div>`;
-  $("#cancel").onclick = async () => { await api(`/api/import/${r.jobId}/cancel`, { method: "POST" }); out.innerHTML = '<p class="small muted">Cancelled. Nothing was saved.</p>'; };
+  const finishDoc = async () => { if (input.docId) await api(`/api/documents/${encodeURIComponent(input.docId)}/imported`, { method: "POST" }); };
+  $("#cancel").onclick = async () => {
+    await api(`/api/import/${r.jobId}/cancel`, { method: "POST" });
+    if (nothing) await finishDoc(); // nothing new in it: done with the file
+    out.innerHTML = '<p class="small muted">Closed. Nothing was saved.</p>';
+  };
   if (!nothing) $("#commit").onclick = async () => {
     $("#commit").disabled = true;
     // Large files are applied in chunks; keep asking until done (the server also finishes in the background).
     for (let i = 0; i < 200; i++) {
       const c = await api(`/api/import/${r.jobId}/commit`, { method: "POST", allowError: true });
-      if (c.ok && c.done) { const k = c.summary.committed; out.innerHTML = `<p>✅ Imported: ${k.linked} confirmed · ${k.created} added · ${k.review} to review.</p>`; return; }
+      if (c.ok && c.done) { await finishDoc(); const k = c.summary.committed; out.innerHTML = `<p>✅ Imported: ${k.linked} confirmed · ${k.created} added · ${k.review} to review.</p>`; return; }
       if (!c.ok) { out.innerHTML = `<p>${esc(c.error ?? "Import stopped")} — it will finish in the background if it was already started.</p>`; return; }
       out.innerHTML = `<p class="muted small">Importing… ${c.remaining} row(s) left</p>`;
     }

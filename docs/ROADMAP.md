@@ -55,9 +55,10 @@ Design doc, research, ADRs, data model.
 - [x] Plain-English questions in Telegram (deterministic, no AI) — `src/ask.ts`
 - [x] Guided setup + health check (`npm run setup`, `--check`)
 - [x] CI: typecheck + tests on every push
-- [ ] PDF statements (needs a real redacted sample)
-- [ ] Gmail statement-attachment auto-import (depends on PDF support; SBI/IDFC email password-protected PDFs)
-- [ ] Savings goals / forecasting — only after a few real cycles show they'd change decisions
+- [x] PDF statements incl. password-protected, read in the browser (tested on synthetic PDFs; real layouts to confirm)
+- [x] Statement PDFs picked up from Gmail / Telegram, waiting in the dashboard
+- [x] Savings goals with progress, monthly need, `/plan` comparison
+- [ ] Forecasting beyond the current projection — only if real cycles show it would change decisions
 
 ## Phase 5 — Only if earned (original list)
 Gmail statement-attachment auto-import, goals, forecasting, optional AI questions over the ledger (merchant names only, opt-in).

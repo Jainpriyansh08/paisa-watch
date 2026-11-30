@@ -32,6 +32,8 @@ Classification: `src/classify.ts`. Self-transfers are detected from your name as
 | `category_budgets` | Per-cycle caps per category (strict = loud on every payment over). |
 | `reminders` | One-off reminders (e.g. the 24-hour pause from `/afford`). |
 | `import_jobs` | Statement uploads: preview → committing (chunked) → committed. |
+| `pending_documents` | Statement PDFs from Gmail/Telegram waiting to be imported in the dashboard; content deleted once imported or dismissed. |
+| `goals` | Savings goals: target, date, already-saved amount, optional payee whose investments/transfers count toward it. |
 
 ## Not yet modelled (by design)
 Card outstanding balance, EMI principal/interest split, account balances, savings goals.

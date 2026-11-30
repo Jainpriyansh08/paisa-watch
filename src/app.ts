@@ -1,5 +1,6 @@
 import { bearerOk, safeEqual, sha256Hex, verifySigned } from "./auth";
 import { handleWeb, SECURITY_HEADERS } from "./web";
+import { fromBase64, storeDocument } from "./documents";
 import { WEB_ASSETS } from "./web-assets";
 import { handleTelegram, importDoneText, queryBudget, todayText, type TgUpdate } from "./bot";
 import { cycleSummary } from "./budget";
@@ -112,6 +113,24 @@ export async function handle(req: Request, d: AppDeps): Promise<Response> {
     }
     await touchSource(d.db, "gmail", nowIso, payload.messages.length - (counts.duplicate_event ?? 0));
     return json({ ok: failed === 0, counts, failed }, failed ? 207 : 200);
+  }
+
+  // ---- Statement PDFs from the Gmail poller — HMAC signed, imported later from the dashboard ----
+  if (req.method === "POST" && path === "/v1/ingest/document") {
+    const body = await req.text();
+    if (body.length > 2_000_000) return json({ error: "too_large" }, 413);
+    if (!(await verifySigned(d.env.GMAIL_HMAC_SECRET, req.headers.get("x-pw-timestamp"), req.headers.get("x-pw-signature"), body, d.now().getTime()))) {
+      return json({ error: "unauthorized" }, 401);
+    }
+    const p = JSON.parse(body) as { fileName?: string; subject?: string; from?: string; receivedAt?: string; contentB64?: string };
+    if (!p.contentB64) return json({ error: "bad_request" }, 400);
+    const r = await storeDocument(d.db, d.newId, { source: "gmail", fileName: p.fileName ?? null, subject: p.subject, sender: p.from,
+      bytes: fromBase64(p.contentB64), receivedAt: p.receivedAt ?? nowIso });
+    if (r.status === "stored") {
+      await notifyOnce(notifyDeps(d), `document:${r.id}`, "document", { level: "quiet",
+        text: `📄 Statement received by email: ${p.fileName ?? "PDF"}.\nImport it from the dashboard → More → Import (the PDF password is typed there and never leaves your phone). /dashboard` });
+    }
+    return json({ ok: r.status !== "rejected", status: r.status, ...(r.status === "rejected" ? { reason: r.reason } : {}) }, r.status === "rejected" ? 422 : 200);
   }
 
   // ---- iPhone Shortcut SMS forwarder — bearer token ----

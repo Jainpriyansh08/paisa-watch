@@ -80,10 +80,14 @@ Telegram → the bot chat → Notifications → choose a distinct sound. iOS Set
 ```
 I'll also suggest recurring payments I notice (once a day, Yes/No).
 
-## 7b. Monthly: send your statements
+## 7a. Goals (optional)
+`/goal Emergency fund 600000 2027-06`, then on the dashboard (Plan → Goals) enter what's already saved and the payee whose investments count toward it (e.g. ZERODHA). `/plan` shows whether pay-yourself-first covers your goals.
+
+## 7b. Statements
 - **SBI:** net banking → Account Statement → choose the period → download as **Excel/CSV** (not PDF) → send the file to your bot → check the preview → **Import**.
 - **IDFC FIRST savings:** net banking/app → Statements → download **CSV/Excel** → send to the bot.
-- **IDFC FIRST credit card:** only a password-protected PDF today → not supported yet. Card alerts from Gmail still cover it; send one sample (redacted) so PDF support can be built.
+- **PDFs (incl. the password-protected IDFC card statement):** nothing to do if they arrive by email — the Gmail poller forwards them and the bot tells you. Or send the PDF to the bot, or pick it in the dashboard. Then dashboard → More → Import → type the PDF password there (it never leaves your phone) → preview → Import.
+- If you set up the Apps Script before this feature, paste the new `apps-script/Code.gs` again (it adds `pollStatements`).
 
 ## 8. Send parser samples (important)
 Copy 3–5 recent SBI SMS and 3–5 IDFC savings SMS (debit and credit), **replace account digits and names**, and add them to `test/helpers.ts` fixtures, or paste them to Claude. The IDFC savings parser is a guess until then.

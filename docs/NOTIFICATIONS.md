@@ -17,6 +17,7 @@
 | Cycle review, when the new salary starts the next cycle | quiet | income, spent, kept %, plan variance, fixed vs everyday, card spend, bills paid/missed, data gaps, **three rupee-ranked actions** |
 | New recurring bill noticed (daily scan) | quiet + buttons | `🔁 NETFLIX looks like a monthly bill … [Yes, track it] [No]` |
 | No bank SMS for > max(48 h, 4× your usual gap) | loud, once a day | `⚠️ No bank SMS forwarded since … is the Shortcut still on?` |
+| Statement PDF arrived by email | quiet | `📄 Statement received by email: … Import it from the dashboard` |
 | `/afford` reminder 24 h later | loud | `⏰ Yesterday you were weighing a ₹8,000 purchase…` |
 
 Rules:

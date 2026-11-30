@@ -4,6 +4,7 @@ import { resolveCycle } from "./cycle";
 import type { Db } from "./db";
 import { formatPaise } from "./money";
 import { activeObligations } from "./obligations";
+import { goalProgress } from "./goals";
 import { addDays } from "./time";
 
 const pct = (a: number, b: number) => (b ? Math.round(((a - b) / b) * 100) : 0);
@@ -138,6 +139,8 @@ export async function cycleReviewText(db: Db, cfg: Config, cycleStartDate: strin
   if (gaps.length) lines.push("", `⚠️ Numbers may be incomplete: ${gaps.join(", ")}.`);
   const actions = await suggestActions(db, cfg, start, end, s);
   if (actions.length) lines.push("", "Three things for next cycle:", ...actions.map((a, i) => `${i + 1}. ${a.text}`));
+  const goals = await goalProgress(db, today);
+  if (goals.length) lines.push("", "Goals:", ...goals.map((g) => `• ${g.name}: ${formatPaise(g.progressPaise)} of ${formatPaise(g.target_paise)} (${g.pct}%)${g.monthlyNeededPaise !== null ? ` · ~${formatPaise(g.monthlyNeededPaise)}/month needed` : ""}`));
   lines.push("", "See /plan for a suggested split of your next salary.");
   return lines.join("\n");
 }
@@ -158,6 +161,12 @@ export async function planText(db: Db, cfg: Config, today: string): Promise<stri
   const everydayTarget = roundDown(everydayLast > 0 ? Math.min(everydayLast, room) : room, 1000_00);
   const payYourself = roundDown(income - bills - everydayTarget - cfg.bufferPaise - sips, 1000_00);
   const emergency = 6 * (bills + needsLast);
+  const goals = await goalProgress(db, today);
+  const goalNeed = goals.reduce((a, g) => a + (g.monthlyNeededPaise ?? 0), 0);
+  const pyf = Math.max(0, payYourself);
+  const goalLines = goals.length ? ["", "Goals:", ...goals.map((g) => `• ${g.name}: ${formatPaise(g.progressPaise)} of ${formatPaise(g.target_paise)} (${g.pct}%)${g.monthlyNeededPaise !== null ? ` · ~${formatPaise(g.monthlyNeededPaise)}/month to reach it by ${g.target_date}` : ""}`),
+    goalNeed ? (pyf >= goalNeed ? `Pay-yourself-first covers your goals (${formatPaise(goalNeed)}/month) with ${formatPaise(pyf - goalNeed)} to spare.`
+      : `⚠️ Goals need ${formatPaise(goalNeed)}/month but pay-yourself-first is ${formatPaise(pyf)} — ${formatPaise(goalNeed - pyf)} short. Lower the everyday target or move a goal date.`) : ""] : [];
   return [
     `🗓 Suggested split of ${formatPaise(income)}${salary ? "" : " (expected salary — none recorded yet)"}`,
     `• Bills you track: ${formatPaise(bills)}${obs.length ? "" : " (none yet — add with /bill Rent 40000 1)"}`,
@@ -165,6 +174,7 @@ export async function planText(db: Db, cfg: Config, today: string): Promise<stri
     cfg.bufferPaise ? `• Buffer: ${formatPaise(cfg.bufferPaise)}` : "",
     sips ? `• SIPs already set: ${formatPaise(sips)}` : "",
     `• Pay yourself first: ${formatPaise(Math.max(0, payYourself))} — move it on salary day.`,
+    ...goalLines,
     "",
     `Order of priorities (general guidance, not investment advice):`,
     `1. Clear revolving credit-card balances and high-interest loans first.`,

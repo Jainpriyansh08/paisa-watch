@@ -50,6 +50,12 @@ Reviews and `/plan` only re-present ledger numbers and rank fixed rules by rupee
 - **Why not passwords/passkeys:** no secret to store or forget, and the owner already proves identity through Telegram for every alert. Trade-off: dashboard access is as strong as the Telegram account (enable Telegram two-step verification). Cloudflare Access can be added in front as a second lock without code changes.
 - **Request protection:** cookie `HttpOnly; Secure; SameSite=Strict`; every state change also requires an `X-PW: 1` header (cross-site forms can't set it); CSP `default-src 'self'` with no inline scripts or styles (bar widths are set through the DOM).
 
+## ADR-011 — PDFs are parsed in the browser
+Cloudflare Workers Free allows ~10 ms CPU per request; parsing a PDF takes far longer. Parsing in the dashboard (pdf.js, Mozilla, Apache-2.0 — the app's only third-party code, loaded only for imports) also means a statement password never reaches the server. The browser sends extracted rows as TSV to the existing `/api/import`, so all reconciliation stays server-side and tested. Emailed statements are held in `pending_documents` (D1 row limit ⇒ 1.4 MB cap) until imported, then deleted.
+
+## ADR-012 — Goals count only what they're told to
+A goal's progress = what you enter as already saved + investments/transfers to a payee you choose (e.g. ZERODHA) since the goal was created. Without a payee nothing is attributed, because guessing which money is "for" a goal would make the number untrustworthy. The required monthly amount is shown next to pay-yourself-first in `/plan`.
+
 ## Research notes (Nov 2026)
 - Open-source references reviewed: **finos-public** (Python/FastAPI, "all rights reserved", 2 commits), **MoneyTracker/Spendwise** (Next.js/Prisma, no licence; Gmail message-id idempotency, rules → LLM → review), **personal-finance** (local-first SQLCipher; derives PDF passwords from profile — avoided). None licensed for reuse and none parse IDFC; patterns only, no code copied.
 - Fold, Axio, INDmoney, Fi: AA-based aggregation dashboards; none enforce a personal hard limit with per-payment over-limit pings. Fold's site could not be fetched from this environment — not assessed in detail.

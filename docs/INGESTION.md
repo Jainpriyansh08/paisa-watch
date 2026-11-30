@@ -42,6 +42,11 @@ Possible duplicates are **included** in totals until reviewed (budget errs on th
 
 The decoded file is kept only until commit/cancel or 24 h, then deleted.
 
+## PDF statements (Phase 5)
+- **Read on your phone, not the server.** The dashboard opens the PDF with pdf.js in the browser, rebuilds the table from text positions (`web/pdfrows.js`: wrapped headers, dates split over lines, wrapped descriptions, repeated page headers, footers), and uploads only the extracted rows to the same tested importer. Two reasons: Cloudflare's free plan allows ~10 ms CPU per request (too little for PDF parsing), and a **PDF password never leaves your device** — it's typed in the dashboard, used once, cleared, and never sent (verified by recording every network request in a browser test).
+- **Arrives by itself:** the Gmail poller forwards statement PDFs it finds (`STATEMENT_QUERY` in `apps-script/Code.gs`); PDFs sent to the bot are kept too. You get a Telegram message; the file waits in More → Import until you import or dismiss it, then the file is deleted. Same file twice is stored once. Max 1.4 MB.
+- **Tested on synthetic statements** rendered by Chromium (`scripts/make-pdf-fixtures.mjs`), including a password-protected one (`scripts/encrypt-fixture.py`). Real bank layouts may differ: if a PDF says "couldn't find a transaction table", send a redacted first page.
+
 ## Replay
 After fixing a parser: `/replay` (or `POST /v1/replay`) re-parses stored `unparsed` messages. Recovered rows are recorded without live alerts.
 

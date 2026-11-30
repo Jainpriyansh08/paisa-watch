@@ -15,6 +15,8 @@ import { affordText, cycleReviewText, parseAmountInput, planText, weeklyReviewTe
 import { addDays, istDate } from "./time";
 import { sendLoginLink } from "./web";
 import { answerQuestion } from "./ask";
+import { addGoal, goalProgress, parseTargetDate, type GoalProgress } from "./goals";
+import { storeDocument } from "./documents";
 import type { Direction, Kind } from "./types";
 
 const MAX_STATEMENT_BYTES = 2 * 1024 * 1024;
@@ -61,6 +63,13 @@ export async function handleTelegram(d: AppDeps, update: TgUpdate): Promise<void
   if (m.document) {
     const f = await downloadTelegramFile(d.fetchFn, token, m.document.file_id, MAX_STATEMENT_BYTES);
     if (!f.ok) { await say(chatId, `📄 ${f.error}`); return; }
+    if (f.bytes[0] === 0x25 && f.bytes[1] === 0x50 && f.bytes[2] === 0x44 && f.bytes[3] === 0x46) {
+      // PDFs (often password-protected) are opened in the dashboard so the password never passes through Telegram or the server.
+      const r = await storeDocument(d.db, d.newId, { source: "telegram", fileName: m.document.file_name ?? null, bytes: f.bytes, receivedAt: d.now().toISOString() });
+      await say(chatId, r.status === "rejected" ? `📄 Can't keep that PDF: ${r.reason}.`
+        : `📄 Got it${r.status === "duplicate" ? " (already waiting)" : ""}. Open the dashboard → More → Import to read it — if it's password-protected, type the password there; it never leaves your phone.\n/dashboard`);
+      return;
+    }
     const r = await createImport(await deps(d), { bytes: f.bytes, fileName: m.document.file_name ?? null, channel: "telegram" });
     const out = importMessage(r);
     await say(chatId, out.text, out.keyboard);
@@ -88,6 +97,22 @@ export async function handleTelegram(d: AppDeps, update: TgUpdate): Promise<void
     case "/dashboard": {
       const r = d.origin ? await sendLoginLink(d, d.origin) : "failed";
       if (r !== "sent") await say(chatId, r === "rate_limited" ? "Too many sign-in links in 10 minutes — wait a bit." : "Couldn't create a sign-in link.");
+      return;
+    }
+    case "/goals": {
+      const gs = await goalProgress(d.db, istDate(d.now()));
+      await say(chatId, gs.length ? ["Goals:", ...gs.map(goalLine)].join("\n")
+        : "No goals yet. Example: /goal Emergency fund 600000 2027-06  (name, target ₹, optional month)");
+      return;
+    }
+    case "/goal": {
+      const g = /^\/goal\S*\s+(.+?)\s+(\S+?)(?:\s+(\d{4}-\d{1,2}(?:-\d{1,2})?|[a-z]{3,9}[\s-]\d{4}))?\s*$/i.exec(text);
+      const paise = g ? parseAmountInput(g[2]!) : null;
+      const target = g?.[3] ? parseTargetDate(g[3], istDate(d.now())) : null;
+      if (!g || !paise || (g[3] && !target)) { await say(chatId, "Usage: /goal <name> <target ₹> [YYYY-MM]\ne.g. /goal Emergency fund 600000 2027-06"); return; }
+      await addGoal(d.db, { id: d.newId(), name: g[1]!.trim().slice(0, 60), targetPaise: paise, targetDate: target }, d.now().toISOString());
+      const [p] = (await goalProgress(d.db, istDate(d.now()))).filter((x) => x.name === g[1]!.trim().slice(0, 60));
+      await say(chatId, `✅ Goal added.\n${p ? goalLine(p) : ""}\nSet what's already saved, or the payee whose investments count toward it, on the dashboard (Plan → Goals).`);
       return;
     }
     case "/import":
@@ -161,7 +186,7 @@ export async function handleTelegram(d: AppDeps, update: TgUpdate): Promise<void
     default:
       await say(chatId, [
         "Daily: /today /left /afford 2000",
-        "Reviews: /week /cycle /plan",
+        "Reviews: /week /cycle /plan /goals",
         "Plan: /limit 150000 /buffer 5000 /cap Food delivery 5000 /caps /bills /bill Rent 40000 1",
         "Data: /review /import /status /replay",
         "Dashboard: /dashboard (sends a sign-in link)",
@@ -220,6 +245,10 @@ async function onButton(d: AppDeps, data: string): Promise<ButtonResult> {
     }
     default: return { toast: "Unknown action" };
   }
+}
+
+export function goalLine(g: GoalProgress): string {
+  return `• ${g.name}: ${formatPaise(g.progressPaise)} of ${formatPaise(g.target_paise)} (${g.pct}%)${g.monthlyNeededPaise !== null ? ` · needs ~${formatPaise(g.monthlyNeededPaise)}/month until ${g.target_date}` : ""}`;
 }
 
 export function queryBudget(d: AppDeps): number {

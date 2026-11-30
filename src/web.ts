@@ -8,6 +8,8 @@ import { sourceStatuses } from "./health";
 import { cancelJob, commitJob, createImport, setImportAccount } from "./importer";
 import type { Deps } from "./ingest";
 import { addObligation, inferBillKind, setObligationStatus } from "./obligations";
+import { fromBase64 } from "./documents";
+import { addGoal, goalProgress, parseTargetDate } from "./goals";
 import { confirmSelfTransfer, keepReview, mergeReview, ruleFromTxn, setCategory, unmerge, voidReview } from "./review";
 import {
   clearCookie, createLoginToken, redeemLoginToken, revokeAllSessions, revokeSession, sessionCookie, sessionFor,
@@ -296,6 +298,42 @@ export async function handleWeb(req: Request, d: AppDeps): Promise<Response | nu
     return json({ items: await d.db.all("SELECT id, file_name, account_id, status, summary, created_at, committed_at FROM import_jobs ORDER BY created_at DESC LIMIT 20") });
   }
 
+  // ---- Statement PDFs waiting to be imported (read in the browser; the password never reaches the server) ----
+  if (path === "/api/documents" && req.method === "GET") {
+    return json({ items: await d.db.all("SELECT id, source, file_name, subject, sender, size_bytes, received_at FROM pending_documents WHERE status = 'pending' ORDER BY received_at DESC LIMIT 20") });
+  }
+  if ((m = /^\/api\/documents\/([\w-]+)\/file$/.exec(path)) && req.method === "GET") {
+    const doc = await d.db.first<{ content_b64: string | null; file_name: string | null }>("SELECT content_b64, file_name FROM pending_documents WHERE id = ? AND status = 'pending'", m[1]);
+    if (!doc?.content_b64) return json({ error: "not_found" }, 404);
+    return new Response(fromBase64(doc.content_b64), { headers: { "content-type": "application/pdf", "cache-control": "no-store", ...SECURITY_HEADERS } });
+  }
+  if ((m = /^\/api\/documents\/([\w-]+)\/(imported|dismiss)$/.exec(path)) && req.method === "POST") {
+    // Once read, the file itself is deleted; only the record that it arrived remains.
+    const r = await d.db.run("UPDATE pending_documents SET status = ?, content_b64 = NULL, closed_at = ? WHERE id = ? AND status = 'pending'",
+      m[2] === "imported" ? "imported" : "dismissed", now.toISOString(), m[1]);
+    return json({ ok: r.changes > 0 });
+  }
+
+  // ---- Savings goals ----
+  if (path === "/api/goals" && req.method === "GET") return json({ items: await goalProgress(d.db, today) });
+  if (path === "/api/goals" && req.method === "POST") {
+    const b = await body<{ name?: string; targetPaise?: number; targetDate?: string; savedPaise?: number; pattern?: string }>();
+    const target = b.targetDate ? parseTargetDate(b.targetDate, today) : null;
+    if (!b.name?.trim() || !Number.isSafeInteger(b.targetPaise) || (b.targetPaise ?? 0) <= 0 || (b.targetDate && !target)
+        || (b.savedPaise !== undefined && !(Number.isSafeInteger(b.savedPaise) && b.savedPaise >= 0))) return json({ error: "bad_request" }, 400);
+    const id = d.newId();
+    await addGoal(d.db, { id, name: b.name.trim().slice(0, 60), targetPaise: b.targetPaise!, targetDate: target, savedPaise: b.savedPaise, pattern: b.pattern?.slice(0, 60) }, now.toISOString());
+    return json({ ok: true, id }, 201);
+  }
+  if ((m = /^\/api\/goals\/([\w-]+)$/.exec(path)) && req.method === "POST") {
+    const b = await body<{ savedPaise?: number; pattern?: string | null; archive?: boolean; done?: boolean }>();
+    if (b.savedPaise !== undefined && !(Number.isSafeInteger(b.savedPaise) && b.savedPaise >= 0)) return json({ error: "bad_request" }, 400);
+    const r = await d.db.run(`UPDATE goals SET saved_paise = COALESCE(?, saved_paise), pattern = CASE WHEN ? THEN ? ELSE pattern END,
+        status = CASE WHEN ? THEN 'archived' WHEN ? THEN 'done' ELSE status END, updated_at = ? WHERE id = ?`,
+      b.savedPaise ?? null, b.pattern !== undefined ? 1 : 0, b.pattern?.trim().toUpperCase() || null, b.archive ? 1 : 0, b.done ? 1 : 0, now.toISOString(), m[1]);
+    return json({ ok: r.changes > 0 });
+  }
+
   // ---- Health & data ----
   if (path === "/api/status" && req.method === "GET") {
     const [unparsed, failed, sessions] = await Promise.all([
@@ -311,8 +349,9 @@ export async function handleWeb(req: Request, d: AppDeps): Promise<Response | nu
       d.db.all("SELECT * FROM category_rules"), d.db.all("SELECT * FROM accounts"), d.db.all("SELECT * FROM settings"),
       d.db.all("SELECT * FROM review_items"), d.db.all("SELECT * FROM obligations"), d.db.all("SELECT * FROM category_budgets"),
     ]);
+    const goals = await d.db.all("SELECT * FROM goals");
     return json({ exported_at: now.toISOString(), accounts, transactions, transaction_sources: sources, category_rules: rules, review_items: reviews,
-      obligations, category_budgets: caps, settings }, 200, { "content-disposition": `attachment; filename="paisa-watch-${today}.json"` });
+      obligations, category_budgets: caps, goals, settings }, 200, { "content-disposition": `attachment; filename="paisa-watch-${today}.json"` });
   }
 
   return json({ error: "not_found" }, 404);

@@ -35,7 +35,7 @@ function parseDelimited(text: string, delim: string): string[][] {
 
 export function readTable(bytes: Uint8Array): TableResult {
   if (bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46) {
-    return { ok: false, reason: "PDF statements aren't supported yet. Download the statement as CSV or Excel from net banking." };
+    return { ok: false, reason: "PDFs are read in the dashboard (More → Import) so their password never reaches the server — upload it there, or send it to the bot." };
   }
   if (bytes[0] === 0x50 && bytes[1] === 0x4b) {
     return { ok: false, reason: "Modern .xlsx files aren't supported yet. Choose CSV (or the .xls option) when downloading the statement." };

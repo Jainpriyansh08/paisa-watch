@@ -4,24 +4,28 @@ import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 
 const root = new URL("../web/", import.meta.url).pathname;
-const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
+const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
   ".webmanifest": "application/manifest+json", ".svg": "image/svg+xml", ".png": "image/png" };
 const files = [];
 (function walk(dir) {
   for (const f of readdirSync(dir).sort()) {
     const p = join(dir, f);
-    if (statSync(p).isDirectory()) walk(p); else files.push(p);
+    if (statSync(p).isDirectory()) walk(p); else if (!p.endsWith(".d.ts")) files.push({ p, path: "/" + relative(root, p) });
   }
 })(root);
+// pdf.js (Mozilla, Apache-2.0) for reading statement PDFs in the browser. Legacy build: works on older iOS Safari.
+for (const f of ["pdf.min.mjs", "pdf.worker.min.mjs"]) {
+  files.push({ p: new URL(`../node_modules/pdfjs-dist/legacy/build/${f}`, import.meta.url).pathname, path: `/vendor/${f}` });
+}
 
 const all = createHash("sha256");
-const entries = files.map((p) => {
+const entries = files.map(({ p, path }) => {
   const ext = p.slice(p.lastIndexOf("."));
   const type = TYPES[ext];
   if (!type) throw new Error(`Unknown asset type: ${p}`);
   const buf = readFileSync(p);
   all.update(buf);
-  return { path: "/" + relative(root, p), type, buf, binary: ext === ".png" };
+  return { path, type, buf, binary: ext === ".png" };
 });
 const build = all.digest("hex").slice(0, 12);
 const out = entries.map(({ path, type, buf, binary }) => {

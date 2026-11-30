@@ -129,7 +129,12 @@ describe("statement import via Telegram", () => {
 
   it("explains unsupported files instead of failing silently", async () => {
     await sendDoc("statement.pdf", "%PDF-1.7 binary");
-    expect(sent().at(-1)!.body.text).toContain("PDF statements aren't supported yet");
+    expect(sent().at(-1)!.body.text).toContain("Open the dashboard → More → Import");
+    expect(await db.first("SELECT source, file_name, status FROM pending_documents")).toEqual({ source: "telegram", file_name: "statement.pdf", status: "pending" });
+    await sendDoc("statement-again.pdf", "%PDF-1.7 binary");
+    expect(sent().at(-1)!.body.text).toContain("already waiting");
+    await sendDoc("photo.png", "\x89PNG....");
+    expect(sent().at(-1)!.body.text).not.toContain("Open the dashboard");
   });
 
   it("API import works the same way", async () => {
