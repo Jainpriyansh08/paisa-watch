@@ -16,7 +16,8 @@
     "predev": "node scripts/build-web.mjs",
     "predeploy": "node scripts/build-web.mjs",
     "icons": "node scripts/make-icons.mjs",
-    "setup": "node scripts/setup.mjs"
+    "setup": "node scripts/setup.mjs",
+    "e2e": "node scripts/e2e-local.mjs"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20250101.0",

@@ -29,6 +29,8 @@ export interface Env {
   RAW_RETENTION_DAYS?: string;
   /** D1 queries one request may use: 45 fits the Free plan's 50; on Workers Paid (1,000) set ~900. */
   D1_QUERY_BUDGET?: string;
+  /** Local end-to-end tests only: send Telegram API calls to a fake server instead of api.telegram.org. */
+  TELEGRAM_API_BASE?: string;
 }
 
 /** Each Gmail alert costs up to ~20 D1 queries; keep a request within the Free plan's 50. */

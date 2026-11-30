@@ -33,8 +33,11 @@ Answers are computed by rules from the ledger (no AI); anything not understood g
 
 ```bash
 npm install
-npm test            # 174 deterministic tests, synthetic data only
+npm test            # 175 unit/integration tests, synthetic data only
 npm run typecheck
+npm run e2e         # full local system test (43 checks): real Worker + local D1, fake Telegram,
+                    # the real Apps Script code in a simulated Google runtime, iPhone Shortcut posts,
+                    # cron triggers and the dashboard in a real browser. Needs Playwright + Chromium.
 ```
 
 Deploying and connecting your accounts: `npm run setup` (guided, ≈10 minutes), then the Apps Script and iPhone steps in [`docs/SETUP.md`](docs/SETUP.md).

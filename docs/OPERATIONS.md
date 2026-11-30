@@ -1,5 +1,15 @@
 # Operations
 
+## Testing everything locally
+`npm run e2e` (scripts/e2e-local.mjs) runs the whole system on your machine, nothing external:
+- the real Worker under `wrangler dev` with a fresh local D1 and all migrations;
+- a fake Telegram Bot API (records every message, edit, button; serves files; sends your commands and button taps);
+- the real `apps-script/Code.gs` executed in a simulated Apps Script runtime (Gmail search, attachments, UrlFetchApp, Properties, HMAC);
+- SMS posted exactly as the iPhone Shortcut sends them;
+- Cloudflare cron triggers; and the dashboard in Chromium (Telegram sign-in link, locked-PDF import, search, goals).
+It walks a compressed salary cycle — card alerts, duplicates, OTP refusal, rent, salary, over-limit and cap alerts, buttons, questions, CSV and PDF statements, digest/weekly/cycle reviews, `/status`, export — and prints PASS/FAIL (43 checks). It also asserts the PDF password never appears in any network request and that the Worker log has no unhandled errors. Not run in CI (needs a browser); run it before deploying changes.
+`TELEGRAM_API_BASE` exists only for this test; leave it unset in production.
+
 ## Schedules
 | Cron (UTC) | IST | Does |
 |---|---|---|

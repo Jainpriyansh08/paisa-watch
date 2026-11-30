@@ -101,3 +101,21 @@ describe("answers come straight from the ledger", () => {
     expect(await periodRange(db, cfg, "2026-01-10", { month: 12 })).toMatchObject({ start: "2025-12-01", end: "2025-12-31" });
   });
 });
+
+describe("plain-English afford through the bot", () => {
+  it("offers the same 24-hour reminder button as /afford", async () => {
+    const { handle } = await import("../src/app");
+    const db = F.makeDb();
+    const sent: Array<{ text: string; kb: string[] }> = [];
+    const fetchFn = (async (_u: string, init?: RequestInit) => {
+      const b = JSON.parse(String(init?.body ?? "{}"));
+      if (b.text) sent.push({ text: b.text, kb: (b.reply_markup?.inline_keyboard ?? []).flat().map((x: { callback_data: string }) => x.callback_data) });
+      return Response.json({ ok: true, result: {} });
+    }) as unknown as typeof fetch;
+    const env = { TELEGRAM_BOT_TOKEN: "1:x", TELEGRAM_CHAT_ID: "9", TELEGRAM_WEBHOOK_SECRET: "tg-secret-0123456789abcdef" };
+    await handle(new Request("https://x/v1/telegram", { method: "POST", headers: { "x-telegram-bot-api-secret-token": env.TELEGRAM_WEBHOOK_SECRET },
+      body: JSON.stringify({ message: { chat: { id: 9 }, text: "can I afford 8000?" } }) }), { db, env, fetchFn, now: () => new Date("2026-11-20T12:00:00Z"), newId: F.seqId });
+    expect(sent.at(-1)!.text).toContain("₹8,000?");
+    expect(sent.at(-1)!.kb).toContain("rem:800000");
+  });
+});

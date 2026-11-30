@@ -14,7 +14,7 @@ import { canonicalCategory, removeCap, setCap } from "./caps";
 import { affordText, cycleReviewText, parseAmountInput, planText, weeklyReviewText } from "./reviews";
 import { addDays, istDate } from "./time";
 import { sendLoginLink } from "./web";
-import { answerQuestion } from "./ask";
+import { answerQuestion, parseQuestion } from "./ask";
 import { addGoal, goalProgress, parseTargetDate, type GoalProgress } from "./goals";
 import { storeDocument } from "./documents";
 import type { Direction, Kind } from "./types";
@@ -79,6 +79,13 @@ export async function handleTelegram(d: AppDeps, update: TgUpdate): Promise<void
   const text = m.text?.trim() ?? "";
   if (!text) return;
   if (!text.startsWith("/")) {
+    const q = parseQuestion(text.slice(0, 300));
+    if (q.kind === "afford") {
+      // Same answer and 24-hour pause offer as /afford.
+      const a = await affordText(d.db, await loadConfig(d.db), istDate(d.now()), q.amountPaise, q.subject);
+      await say(chatId, a.text, a.suggestPause ? [[{ text: "⏰ Remind me in 24h", data: `rem:${q.amountPaise}` }, { text: "No thanks", data: "n" }]] : undefined);
+      return;
+    }
     await say(chatId, await answerQuestion(d.db, await loadConfig(d.db), istDate(d.now()), text.slice(0, 300)));
     return;
   }
