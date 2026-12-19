@@ -6,7 +6,9 @@ npm install
 npm run setup            # Cloudflare login, database, secrets, deploy, Telegram bot, your plan
 npm run setup -- --check # verify everything is wired up
 ```
-It deploys first and then sets secrets, detects your Telegram chat automatically (you send the bot one message), and prints the iPhone Shortcut token and the Apps Script secret **once** — save them in your password manager. Re-running is safe: existing secrets are kept (`--rotate` regenerates them, `--telegram` reconnects the bot). Then do the two steps it can't do for you: **§4 Apps Script** and **docs/IOS_SHORTCUTS.md**.
+It deploys first, then sets secrets (including the keys for iPhone notifications), saves your plan, and prints the iPhone Shortcut token, the Apps Script secret and a **one-time Face ID setup link** — save the first two in your password manager. Re-running is safe: existing secrets are kept (`--rotate` regenerates them). Telegram is optional (`npm run setup -- --telegram`). Then: **§2 Face ID + notifications**, **§4 Apps Script**, **docs/IOS_SHORTCUTS.md**.
+
+Interrupted before the end? The tokens were generated but not shown — run `npm run setup -- --rotate` to get new ones.
 
 The manual steps below do the same thing by hand.
 
@@ -30,15 +32,25 @@ npm run deploy                               # prints https://paisa-watch.<you>.
 curl https://paisa-watch.<you>.workers.dev/v1/health   # {"ok":true}
 ```
 
-## 2. Telegram bot
-1. In Telegram, message **@BotFather** → `/newbot` → copy the token → `npx wrangler secret put TELEGRAM_BOT_TOKEN`.
-2. Point the bot at the Worker (run in your own terminal):
-   ```bash
-   curl "https://api.telegram.org/bot$TOKEN/setWebhook" \
-     -d "url=https://paisa-watch.<you>.workers.dev/v1/telegram" -d "secret_token=$TELEGRAM_WEBHOOK_SECRET"
-   ```
-3. Send `/whoami` to your bot → it replies with your chat id (only works until a chat id is set) → `npx wrangler secret put TELEGRAM_CHAT_ID`.
-4. Send `/status` — you should get a reply.
+## 2. Face ID and iPhone notifications
+1. `npm run pair` (or the end of `npm run setup`) prints a link like `https://paisa-watch.<you>.workers.dev/#/pair?t=…`. It works **once, for 60 minutes**.
+2. Open it in **Safari on your iPhone** (AirDrop it to yourself) → **Set up Face ID**. The passkey is saved in iCloud Keychain; only its public key goes to the Worker.
+3. Safari → **Share → Add to Home Screen** → Add. iPhone notifications only work from the Home Screen app (iOS 16.4+).
+4. Open **Paisa** from the Home Screen → **Sign in with Face ID** → **Turn on notifications** → Allow. You get a test notification.
+5. More → Face ID devices → **Add a device** makes a 15-minute link for an iPad or a second phone.
+
+Optional, manual-setup equivalent of the keys `npm run setup` creates:
+```bash
+node -e 'const k=require("crypto").generateKeyPairSync("ec",{namedCurve:"prime256v1"}).privateKey.export({format:"jwk"});const b=x=>Buffer.from(x,"base64url");console.log("VAPID_PUBLIC_KEY="+Buffer.concat([Buffer.from([4]),b(k.x),b(k.y)]).toString("base64url"));console.log("VAPID_PRIVATE_KEY="+k.d)'
+npx wrangler secret put VAPID_PUBLIC_KEY; npx wrangler secret put VAPID_PRIVATE_KEY
+npx wrangler secret put VAPID_SUBJECT      # your Worker URL, e.g. https://paisa-watch.<you>.workers.dev
+```
+
+### Optional: Telegram bot as well
+`npm run setup -- --telegram`, or by hand:
+1. In Telegram, message **@BotFather** → `/newbot` → copy the token → `npx wrangler secret put TELEGRAM_BOT_TOKEN`; generate and set `TELEGRAM_WEBHOOK_SECRET`.
+2. `curl "https://api.telegram.org/bot$TOKEN/setWebhook" -d "url=https://paisa-watch.<you>.workers.dev/v1/telegram" -d "secret_token=$TELEGRAM_WEBHOOK_SECRET"`
+3. Send `/whoami` to the bot → `npx wrangler secret put TELEGRAM_CHAT_ID`. Alerts then go to both the iPhone and Telegram.
 
 ## 3. Your settings
 Set personal values (used for transfer/salary/rent detection). Example — adjust to how your bank prints them:
@@ -56,20 +68,15 @@ npx wrangler d1 execute paisa-watch --remote --command "INSERT OR REPLACE INTO s
 3. Project Settings → Script properties: `WORKER_URL`, `GMAIL_HMAC_SECRET` (same value as the Worker).
 4. Run `setup` once → approve. Google will warn the app is unverified (it's your own script) → Advanced → continue.
 5. Run `backfill` with `'2026/10/01'` repeatedly until the log says `done` (history is stored without alerts).
-6. `/status` in Telegram should show Gmail ✅.
+6. Dashboard → More → Status should show Gmail ✅.
 
 ## 5. iPhone Shortcuts
-Follow [IOS_SHORTCUTS.md](IOS_SHORTCUTS.md). Then make a ₹1 UPI payment and check you get one Telegram ping.
+Follow [IOS_SHORTCUTS.md](IOS_SHORTCUTS.md). Then make a ₹1 UPI payment and check you get one notification.
 
 ## 6. Make alerts noticeable
-Telegram → the bot chat → Notifications → choose a distinct sound. iOS Settings → Focus → each Focus → Apps → allow Telegram (or the bot chat won't break through). Silent mode still silences sounds — that's iOS.
+iPhone Settings → Notifications → **Paisa**: Allow, Sounds on, Banner style **Persistent** (stays until you swipe). Settings → Focus → each Focus → Apps → add **Paisa**, or over-limit alerts won't break through. Quiet alerts (normal payments) arrive without sound; loud ones (thresholds, over the limit) with sound.
 
-## 6b. Dashboard on your iPhone
-1. Send `/dashboard` to your bot → tap the link → **Sign in** (in Safari).
-2. Share → **Add to Home Screen**. It opens like an app.
-3. Turn on Telegram **two-step verification** (Settings → Privacy and Security) — the dashboard is as safe as your Telegram account.
-
-## 7. Set your plan (2 minutes, in Telegram or the dashboard's Plan tab)
+## 7. Set your plan (2 minutes, in the dashboard's Plan tab — or Telegram if connected)
 ```
 /limit 150000            total spending plan per salary cycle (bills + everyday)
 /bill Rent 40000 1       name as it appears on the payment, amount, day of month

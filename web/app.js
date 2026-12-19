@@ -58,20 +58,120 @@ function closeSheet() { if (sheet.open) sheet.close(); }
 sheet.addEventListener("click", (e) => { if (e.target === sheet || e.target.closest("[data-close]")) closeSheet(); });
 async function getMeta(force = false) { if (!meta || force) meta = await api("/api/meta"); return meta; }
 
-// ---------- login ----------
-function renderLogin() {
+// ---------- sign-in: Face ID / Touch ID (passkeys) ----------
+const b64uToBytes = (str) => { const t = str.replace(/-/g, "+").replace(/_/g, "/"); return Uint8Array.from(atob(t + "===".slice((t.length + 3) % 4)), (c) => c.charCodeAt(0)); };
+const bytesToB64u = (b) => { let x = ""; for (const c of new Uint8Array(b)) x += String.fromCharCode(c); return btoa(x).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); };
+const standalone = () => window.navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
+const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const pairToken = () => /^#\/pair\?t=([0-9a-f]{64})/.exec(location.hash)?.[1] ?? null;
+
+async function authPost(path, body) {
+  const r = await fetch(path, { method: "POST", credentials: "same-origin", headers: { "x-pw": "1", "content-type": "application/json" }, body: JSON.stringify(body ?? {}) });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`);
+  return data;
+}
+// Options are fetched before the tap: Safari only shows Face ID if it's asked straight from the tap.
+let authOpts = null;
+async function prepAuth(kind, token) {
+  try { authOpts = { kind, token, at: Date.now(), opts: await authPost(`/auth/passkey/${kind}/options`, token ? { token } : {}) }; }
+  catch (e) { authOpts = { kind, token, at: 0, error: e.message }; }
+  return authOpts;
+}
+const freshOpts = (kind, token) => authOpts && authOpts.kind === kind && authOpts.token === token && authOpts.opts && Date.now() - authOpts.at < 240_000 ? authOpts.opts : null;
+
+async function registerPasskey(token, o) {
+  const cred = await navigator.credentials.create({ publicKey: { ...o, challenge: b64uToBytes(o.challenge), user: { ...o.user, id: b64uToBytes(o.user.id) },
+    excludeCredentials: o.excludeCredentials.map((c) => ({ ...c, id: b64uToBytes(c.id) })) } });
+  await authPost("/auth/passkey/register/verify", { token, credential: { id: cred.id, rawId: bytesToB64u(cred.rawId), type: cred.type,
+    response: { clientDataJSON: bytesToB64u(cred.response.clientDataJSON), attestationObject: bytesToB64u(cred.response.attestationObject) } } });
+}
+async function loginPasskey(o) {
+  const cred = await navigator.credentials.get({ publicKey: { ...o, challenge: b64uToBytes(o.challenge), allowCredentials: [] } });
+  await authPost("/auth/passkey/login/verify", { id: cred.id, rawId: bytesToB64u(cred.rawId), type: cred.type, response: {
+    clientDataJSON: bytesToB64u(cred.response.clientDataJSON), authenticatorData: bytesToB64u(cred.response.authenticatorData),
+    signature: bytesToB64u(cred.response.signature), userHandle: cred.response.userHandle ? bytesToB64u(cred.response.userHandle) : null } });
+}
+const passkeyError = (e) => e?.name === "NotAllowedError" ? "Cancelled or timed out — tap the button to try again."
+  : e?.name === "InvalidStateError" ? "This device already has a Paisa Watch passkey — use Sign in with Face ID." : (e?.message || "Something went wrong.");
+
+function renderLogin(token = pairToken()) {
   document.body.classList.add("signed-out");
   $("#title").textContent = "Paisa Watch";
-  view.innerHTML = `<div class="card center"><h2>Sign in</h2>
-    <p>I'll send a one-time sign-in link to your Telegram chat with the bot.</p>
-    <button class="primary" id="send-link">Send sign-in link</button>
-    <p class="muted small">Or send <b>/dashboard</b> to the bot.</p><p id="login-msg" class="small"></p></div>`;
-  $("#send-link").onclick = async () => {
-    const btn = $("#send-link"); btn.disabled = true;
-    const r = await fetch("/auth/request-link", { method: "POST", headers: { "x-pw": "1" } }).then((x) => x.json()).catch(() => ({}));
-    $("#login-msg").textContent = r.status === "sent" ? "Sent — open Telegram and tap the link." : r.status === "rate_limited" ? "Too many requests. Wait a few minutes." : "Couldn't send (is the Telegram bot configured?).";
-    btn.disabled = r.status === "sent";
+  if (!window.PublicKeyCredential) {
+    view.innerHTML = `<div class="card center"><h2>Sign in</h2><p>Face ID sign-in needs Safari on iOS 16 or later (or a recent Chrome, Edge or Safari on a computer).</p></div>`;
+    return;
+  }
+  const kind = token ? "register" : "login";
+  view.innerHTML = token
+    ? `<div class="card center"><h2>Set up Face ID</h2>
+        <p>This links Face ID on this ${isIOS() ? "iPhone" : "device"} to your Paisa Watch. You'll use it instead of a password.</p>
+        <button class="primary" id="pk-go" disabled>Set up Face ID</button><p id="login-msg" class="small"></p>
+        <p class="muted small">This setup link works once and expires soon.</p></div>`
+    : `<div class="card center"><h2>Sign in</h2>
+        <button class="primary" id="pk-go" disabled>Sign in with Face ID</button><p id="login-msg" class="small"></p>
+        <p class="muted small">New phone? Run <b>npm run pair</b> on your computer, or open More → Add a device on a phone that's already signed in.</p></div>`;
+  prepAuth(kind, token).then((a) => {
+    const b = $("#pk-go"); if (!b) return;
+    b.disabled = false;
+    if (a.error) $("#login-msg").textContent = a.error === "no_passkeys" ? "Face ID isn't set up yet. Run npm run pair on your computer to get a setup link." : a.error;
+  });
+  $("#pk-go").onclick = async () => {
+    const btn = $("#pk-go"); btn.disabled = true; $("#login-msg").textContent = "";
+    try {
+      const o = freshOpts(kind, token) ?? (await prepAuth(kind, token)).opts;
+      if (!o) throw new Error(authOpts?.error === "no_passkeys" ? "Face ID isn't set up yet. Run npm run pair on your computer." : authOpts?.error || "Couldn't start");
+      authOpts = null;
+      if (token) await registerPasskey(token, o); else await loginPasskey(o);
+      afterSignIn(!!token);
+    } catch (e) { $("#login-msg").textContent = passkeyError(e); btn.disabled = false; prepAuth(kind, token); }
   };
+}
+
+function afterSignIn(justPaired) {
+  document.body.classList.remove("signed-out");
+  history.replaceState(null, "", "/#/"); // drop the one-time token from the address bar
+  if (justPaired && isIOS() && !standalone()) {
+    view.innerHTML = `<div class="card"><h2>Face ID is set up ✅</h2>
+      <p><b>Now add Paisa to your Home Screen</b> — iPhone notifications only work from there:</p>
+      <ol class="small"><li>Tap the <b>Share</b> button in Safari (square with an arrow).</li><li>Choose <b>Add to Home Screen</b> → Add.</li>
+      <li>Open <b>Paisa</b> from your Home Screen and tap <b>Sign in with Face ID</b>.</li><li>Tap <b>Turn on notifications</b>.</li></ol>
+      <div class="actions"><button class="secondary" id="go-home">Open the dashboard here instead</button></div></div>`;
+    $("#go-home").onclick = () => route();
+    return;
+  }
+  if (standalone() && "Notification" in window && Notification.permission === "default") return renderNotifyPrompt();
+  route();
+}
+
+// ---------- notifications ----------
+async function enablePush() {
+  if (!("Notification" in window) || !("PushManager" in window) || !("serviceWorker" in navigator)) {
+    throw new Error(isIOS() && !standalone() ? "On iPhone, notifications only work in the Home Screen app: Share → Add to Home Screen, then open Paisa from there." : "This browser can't receive notifications.");
+  }
+  const perm = await Notification.requestPermission(); // first, while the tap still counts
+  if (perm !== "granted") throw new Error("Notifications are blocked. Turn them on in iPhone Settings → Notifications → Paisa.");
+  const { publicKey } = await api("/api/push/key");
+  if (!publicKey) throw new Error("Notifications aren't set up on the server yet — re-run npm run setup on your computer.");
+  const reg = await navigator.serviceWorker.ready;
+  let sub = await reg.pushManager.getSubscription();
+  const current = sub?.options?.applicationServerKey;
+  if (sub && current && bytesToB64u(current) !== publicKey) { await sub.unsubscribe(); sub = null; }
+  if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64uToBytes(publicKey) });
+  await api("/api/push/subscribe", { method: "POST", json: sub.toJSON() });
+}
+
+function renderNotifyPrompt() {
+  view.innerHTML = `<div class="card center"><h2>Turn on notifications</h2>
+    <p>A ping for each payment, a loud alert for <b>every</b> payment once you're over your plan, bill reminders and a 10 pm summary.</p>
+    <button class="primary" id="np-on">Turn on notifications</button><p id="np-msg" class="small"></p>
+    <p><a href="#/" id="np-skip" class="small">Not now</a></p></div>`;
+  $("#np-on").onclick = async () => {
+    $("#np-on").disabled = true;
+    try { await enablePush(); toast("Notifications on"); await api("/api/push/test", { method: "POST", allowError: true }); route(); }
+    catch (e) { $("#np-msg").textContent = e.message; $("#np-on").disabled = false; }
+  };
+  $("#np-skip").onclick = (e) => { e.preventDefault(); route(); };
 }
 
 // ---------- home ----------
@@ -394,11 +494,12 @@ async function renderReview() {
 
 // ---------- more: import, status, data ----------
 async function renderMore() {
-  const [m, st, imports, docs] = await Promise.all([getMeta(true), api("/api/status"), api("/api/imports"), api("/api/documents")]);
+  const [m, st, imports, docs, dev] = await Promise.all([getMeta(true), api("/api/status"), api("/api/imports"), api("/api/documents"), api("/api/devices")]);
+  const perm = "Notification" in window ? Notification.permission : "unsupported";
   const icon = { ok: "✅", stale: "⚠️", never: "⚪", error: "❌" };
   view.innerHTML = `
     <section class="card"><h2>Import a statement</h2>
-      ${docs.items.length ? `<p class="small"><b>Waiting to import</b></p>${docs.items.map((x) => `<div class="row"><span>📄 ${esc(x.file_name ?? "statement.pdf")}<br><span class="small muted">${x.source === "gmail" ? "from email" : "sent to the bot"} · ${esc(x.received_at.slice(0, 10))}</span></span>
+      ${docs.items.length ? `<p class="small"><b>Waiting to import</b></p>${docs.items.map((x) => `<div class="row"><span>📄 ${esc(x.file_name ?? "statement.pdf")}<br><span class="small muted">${x.source === "gmail" ? "from email" : "sent to Telegram"} · ${esc(x.received_at.slice(0, 10))}</span></span>
         <span class="amount"><button class="secondary" data-doc="${esc(x.id)}" data-name="${esc(x.file_name ?? "statement.pdf")}">Import</button><button class="icon-btn" data-dismiss="${esc(x.id)}" aria-label="Dismiss ${esc(x.file_name ?? "statement")}">✕</button></span></div>`).join("")}` : ""}
       <p class="small muted">PDF, CSV or the .xls download from net banking. PDFs are read on this device — a password, if any, never leaves it. You'll see a preview before anything is saved.</p>
       <input type="file" id="file" accept=".pdf,.csv,.tsv,.txt,.xls,application/pdf,text/csv" aria-label="Statement file">
@@ -415,10 +516,23 @@ async function renderMore() {
     <section class="card"><h2>Status</h2>
       ${st.sources.map((s) => `<div class="row"><span>${icon[s.state]} ${esc(s.source)}</span><span class="small muted">last ${esc(ago(s.lastEventAt ?? s.lastSeenAt))}</span></div>${s.lastError ? `<p class="small bad-text">${esc(s.lastError)}</p>` : ""}`).join("")}
       ${st.failedNotifications ? `<p class="small">⚠️ ${st.failedNotifications} alert(s) failed to send.</p>` : ""}
-      ${st.unparsed.length ? `<details><summary>${st.unparsed.length} message(s) couldn't be read</summary>${st.unparsed.map((u) => `<div class="small muted">${esc(u.source)} · ${esc(u.sender ?? "")} · ${esc(u.received_at.slice(0, 10))} · ${esc(u.detail ?? "")}</div>`).join("")}<p class="small muted">After a parser update, send /replay to the bot.</p></details>` : ""}
+      ${st.unparsed.length ? `<details><summary>${st.unparsed.length} message(s) couldn't be read</summary>${st.unparsed.map((u) => `<div class="small muted">${esc(u.source)} · ${esc(u.sender ?? "")} · ${esc(u.received_at.slice(0, 10))} · ${esc(u.detail ?? "")}</div>`).join("")}<p class="small muted">After a parser update they can be re-read (POST /v1/replay with your API token).</p></details>` : ""}
       <p class="small muted">SMS has no heartbeat — silence can mean no payments, or a stopped Shortcut.</p>
     </section>
     ${imports.items.length ? `<section class="card"><h2>Recent imports</h2>${imports.items.slice(0, 8).map((j) => `<div class="row"><span>${esc(j.file_name ?? "statement")}<br><span class="small muted">${esc(j.account_id ?? "?")} · ${esc(j.created_at.slice(0, 10))}</span></span><span class="pill ${j.status === "committed" ? "good" : j.status === "failed" ? "bad" : ""}">${esc(j.status)}</span></div>`).join("")}</section>` : ""}
+    <section class="card"><h2>Notifications</h2>
+      <p class="small">${dev.push.length ? `${dev.push.length} device(s) get notifications${dev.push.map((p) => ` · ${esc(p.user_agent ?? "device")}`).join("")}.` : "No device gets notifications yet."}
+        ${perm === "granted" ? " This device: allowed." : perm === "denied" ? " This device: blocked in Settings." : ""}</p>
+      ${isIOS() && !standalone() ? '<p class="small">On iPhone, add Paisa to your Home Screen first (Share → Add to Home Screen) and open it from there.</p>' : ""}
+      <div class="actions"><button class="primary" id="push-on">Turn on for this device</button><button class="secondary" id="push-test">Send a test</button></div>
+      <p id="push-msg" class="small"></p>
+    </section>
+    <section class="card"><h2>Face ID devices</h2>
+      ${dev.passkeys.map((p) => `<div class="row"><span>🔑 ${esc(p.name ?? "Device")}<br><span class="small muted">added ${esc(p.created_at.slice(0, 10))}${p.last_used_at ? ` · used ${esc(ago(p.last_used_at))}` : ""}</span></span>
+        <span class="amount"><button class="icon-btn" data-revoke="${esc(p.id)}" aria-label="Remove ${esc(p.name ?? "device")}">✕</button></span></div>`).join("")}
+      <div class="actions"><button class="secondary" id="pair">Add a device</button></div>
+      <div id="pair-out"></div>
+    </section>
     <section class="card"><h2>Your data</h2>
       <div class="actions"><a class="button" href="/api/export" download>Export everything (JSON)</a></div>
       <p class="small muted">${st.activeSessions} signed-in device(s).</p>
@@ -440,6 +554,28 @@ async function renderMore() {
   view.querySelectorAll("[data-dismiss]").forEach((b) => (b.onclick = async () => {
     if (!confirm("Dismiss this statement without importing? The file will be deleted.")) return;
     await api(`/api/documents/${encodeURIComponent(b.dataset.dismiss)}/dismiss`, { method: "POST" }); renderMore();
+  }));
+  $("#push-on").onclick = async () => {
+    $("#push-on").disabled = true;
+    try { await enablePush(); $("#push-msg").textContent = "✅ Notifications are on for this device."; }
+    catch (e) { $("#push-msg").textContent = e.message; }
+    $("#push-on").disabled = false;
+  };
+  $("#push-test").onclick = async () => {
+    const r = await api("/api/push/test", { method: "POST", allowError: true });
+    $("#push-msg").textContent = r.status === "sent" ? "Sent — it should arrive in a few seconds." : r.status === "skipped" ? "No device gets notifications yet — tap Turn on first." : `Couldn't send: ${r.error ?? "unknown error"}`;
+  };
+  $("#pair").onclick = async () => {
+    const r = await api("/api/pair", { method: "POST", allowError: true });
+    if (!r.url) return toast(r.error ?? "Couldn't create a link");
+    $("#pair-out").innerHTML = `<p class="small">Open this on the new device within ${r.minutes} minutes (it works once):</p>
+      <input class="full" readonly id="pair-url" value="${esc(r.url)}" aria-label="Setup link"><div class="actions"><button class="secondary" id="pair-copy">Copy link</button></div>`;
+    $("#pair-copy").onclick = async () => { try { await navigator.clipboard.writeText(r.url); toast("Copied"); } catch { $("#pair-url").select(); } };
+  };
+  view.querySelectorAll("[data-revoke]").forEach((b) => (b.onclick = async () => {
+    const last = dev.passkeys.length === 1;
+    if (!confirm(last ? "This is your only Face ID device. After removing it you can't sign in until you run npm run pair on your computer. Remove it?" : "Remove this device's Face ID sign-in?")) return;
+    await api("/api/passkeys/revoke", { method: "POST", json: { id: b.dataset.revoke } }); renderMore();
   }));
   $("#logout").onclick = async () => { await api("/api/logout", { method: "POST" }); location.hash = "#/"; renderLogin(); };
   $("#logout-all").onclick = async () => { if (!confirm("Sign out on every device?")) return; await api("/api/logout-all", { method: "POST" }); location.hash = "#/"; renderLogin(); };
@@ -535,13 +671,20 @@ async function doImport(input) {
 }
 
 // ---------- router ----------
-const routes = { "": renderHome, txns: renderTxns, budget: renderBudget, review: renderReview, more: renderMore };
-const titles = { "": "Paisa Watch", txns: "Spending", budget: "Plan", review: "Review", more: "More" };
+async function renderTxnLink(query) { // a tapped payment notification
+  await renderTxns("");
+  const id = new URLSearchParams(query).get("id");
+  if (id) await openTxn(id);
+}
+const routes = { "": renderHome, txns: renderTxns, txn: renderTxnLink, budget: renderBudget, review: renderReview, more: renderMore };
+const titles = { "": "Paisa Watch", txns: "Spending", txn: "Spending", budget: "Plan", review: "Review", more: "More" };
 async function route() {
   closeSheet();
   const [, name = "", query = ""] = /^#\/?([^?]*)\??(.*)$/.exec(location.hash) ?? [];
+  if (name === "pair") return renderLogin(pairToken());
   const fn = routes[name] ?? renderHome;
-  document.querySelectorAll(".tabbar a").forEach((a) => a.setAttribute("aria-current", (a.dataset.tab === (name || "home")) ? "page" : "false"));
+  const tab = name === "txn" ? "txns" : name || "home";
+  document.querySelectorAll(".tabbar a").forEach((a) => a.setAttribute("aria-current", (a.dataset.tab === tab) ? "page" : "false"));
   $("#title").textContent = titles[name] ?? "Paisa Watch";
   view.classList.remove("view-txns");
   try {
@@ -558,5 +701,12 @@ async function route() {
 window.addEventListener("hashchange", route);
 $("#refresh").onclick = route;
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && !sheet.open) route(); });
-if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("/sw.js").catch(() => {});
+  // A tapped notification while the app is open: go to the screen it points at.
+  navigator.serviceWorker.addEventListener("message", (e) => {
+    const u = e.data?.type === "open" && typeof e.data.url === "string" ? e.data.url : null;
+    if (u && u.startsWith("#/")) location.hash = u;
+  });
+}
 route();

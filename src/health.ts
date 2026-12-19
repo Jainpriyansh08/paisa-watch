@@ -23,7 +23,8 @@ export async function sourceStatuses(db: Db, cfg: Config, now: Date): Promise<So
     "SELECT ingested_at FROM raw_events WHERE source = 'sms' AND status = 'parsed' ORDER BY ingested_at DESC LIMIT 30")).map((x) => Date.parse(x.ingested_at));
   const gaps = recent.slice(1).map((t, i) => recent[i]! - t).sort((a, b) => a - b);
   const smsTypicalGapMs = gaps.length >= 10 ? gaps[Math.floor(gaps.length / 2)]! : null;
-  return ["gmail", "sms", "telegram"].map((source) => {
+  // "push" = iPhone notifications; Telegram is listed only if it was ever used.
+  return ["gmail", "sms", "push", ...(by.has("telegram") ? ["telegram"] : [])].map((source) => {
     const r = by.get(source);
     if (!r?.last_seen_at && !r?.last_error) return { source, lastSeenAt: null, lastEventAt: null, lastError: null, state: "never" as const };
     let state: SourceStatus["state"] = "ok";

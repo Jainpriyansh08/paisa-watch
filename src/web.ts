@@ -12,8 +12,13 @@ import { fromBase64 } from "./documents";
 import { addGoal, goalProgress, parseTargetDate } from "./goals";
 import { confirmSelfTransfer, keepReview, mergeReview, ruleFromTxn, setCategory, unmerge, voidReview } from "./review";
 import {
-  clearCookie, createLoginToken, redeemLoginToken, revokeAllSessions, revokeSession, sessionCookie, sessionFor,
+  clearCookie, consumeLoginToken, createLoginToken, createPairingToken, createSession, loginTokenValid, redeemLoginToken,
+  revokeAllSessions, revokeSession, sessionCookie, sessionFor,
 } from "./session";
+import { loginOptions, registrationOptions, rpFor, verifyLogin, verifyRegistration, type LoginBody, type RegistrationBody } from "./passkey";
+import { validSubscription } from "./webpush";
+import { notifyDeps, vapidOf } from "./app";
+import { notifyOnce } from "./notify";
 import { sendTelegram } from "./telegram";
 import { istDate } from "./time";
 
@@ -43,6 +48,11 @@ export async function sendLoginLink(d: AppDeps, origin: string): Promise<"sent" 
   const r = await sendTelegram(d.fetchFn, d.env.TELEGRAM_BOT_TOKEN, d.env.TELEGRAM_CHAT_ID,
     `🔐 Sign in to Paisa Watch (valid 10 minutes, one use):\n${origin}/auth/link?t=${t.token}\n\nDidn't ask for this? Ignore it — nobody can use it without your Telegram.`, false);
   return r.ok ? "sent" : "failed";
+}
+
+function deviceName(ua: string | null): string {
+  const u = ua ?? "";
+  return /iPhone/.test(u) ? "iPhone" : /iPad/.test(u) ? "iPad" : /Android/.test(u) ? "Android" : /Macintosh/.test(u) ? "Mac" : /Windows/.test(u) ? "Windows" : "Device";
 }
 
 function parseIntParam(v: string | null): number | null {
@@ -76,6 +86,43 @@ export async function handleWeb(req: Request, d: AppDeps): Promise<Response | nu
     return new Response(null, { status: 303, headers: { location: "/", "set-cookie": sessionCookie(sid), ...SECURITY_HEADERS } });
   }
 
+  // ---- Face ID / Touch ID (passkeys). The first passkey needs a pairing link; later ones a signed-in session. ----
+  if (path.startsWith("/auth/passkey/") && req.method === "POST") {
+    if (req.headers.get("x-pw") !== "1") return json({ error: "forbidden" }, 403);
+    const rp = rpFor(url);
+    const b = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+    const ua = req.headers.get("user-agent");
+    if (path === "/auth/passkey/register/options" || path === "/auth/passkey/register/verify") {
+      const signedIn = !!(await sessionFor(d.db, req, now));
+      const token = String(b.token ?? "");
+      if (!signedIn && !(await loginTokenValid(d.db, token, now))) {
+        return json({ error: "This setup link has expired or was already used. Create a new one with `npm run pair` on your computer." }, 401);
+      }
+      if (path === "/auth/passkey/register/options") {
+        const o = await registrationOptions(d.db, rp, now);
+        return o ? json(o) : json({ error: "Too many attempts — wait 5 minutes." }, 429);
+      }
+      const r = await verifyRegistration(d.db, rp, b.credential as RegistrationBody, now, deviceName(ua));
+      if (!r.ok) return json({ error: r.error }, 400);
+      if (!signedIn && !(await consumeLoginToken(d.db, token, now))) { // used concurrently by someone else: undo
+        await d.db.run("DELETE FROM passkeys WHERE id = ?", r.credentialId);
+        return json({ error: "This setup link was just used. Create a new one." }, 401);
+      }
+      return json({ ok: true }, 200, { "set-cookie": sessionCookie(await createSession(d.db, now, ua)) });
+    }
+    if (path === "/auth/passkey/login/options") {
+      if (!(await d.db.first("SELECT 1 AS x FROM passkeys WHERE revoked_at IS NULL LIMIT 1"))) return json({ error: "no_passkeys" }, 404);
+      const o = await loginOptions(d.db, rp, now);
+      return o ? json(o) : json({ error: "Too many attempts — wait 5 minutes." }, 429);
+    }
+    if (path === "/auth/passkey/login/verify") {
+      const r = await verifyLogin(d.db, rp, b as unknown as LoginBody, now);
+      if (!r.ok) return json({ error: r.error }, 401);
+      return json({ ok: true }, 200, { "set-cookie": sessionCookie(await createSession(d.db, now, ua)) });
+    }
+    return json({ error: "not_found" }, 404);
+  }
+
   if (!path.startsWith("/api/")) return null;
 
   // ---- Everything under /api needs a session; changes also need the X-PW header (blocks cross-site forms). ----
@@ -94,6 +141,47 @@ export async function handleWeb(req: Request, d: AppDeps): Promise<Response | nu
   if (path === "/api/logout-all" && req.method === "POST") {
     const n = await revokeAllSessions(d.db, now);
     return json({ ok: true, revoked: n }, 200, { "set-cookie": clearCookie });
+  }
+
+  // ---- Notifications and devices ----
+  if (path === "/api/push/key" && req.method === "GET") return json({ publicKey: vapidOf(d.env)?.publicKey ?? null });
+  if (path === "/api/push/subscribe" && req.method === "POST") {
+    const b = await body<{ endpoint?: string; keys?: { p256dh?: string; auth?: string } }>();
+    const sub = { endpoint: b.endpoint, p256dh: b.keys?.p256dh, auth: b.keys?.auth };
+    if (!validSubscription(sub)) return json({ error: "bad_subscription" }, 400);
+    await d.db.batch([
+      stmt(`INSERT INTO push_subscriptions (endpoint, p256dh, auth, user_agent, created_at) VALUES (?,?,?,?,?)
+        ON CONFLICT(endpoint) DO UPDATE SET p256dh=excluded.p256dh, auth=excluded.auth, failures=0`,
+        sub.endpoint, sub.p256dh, sub.auth, deviceName(req.headers.get("user-agent")), now.toISOString()),
+      stmt("DELETE FROM push_subscriptions WHERE endpoint NOT IN (SELECT endpoint FROM push_subscriptions ORDER BY created_at DESC LIMIT 10)"),
+    ]);
+    return json({ ok: true });
+  }
+  if (path === "/api/push/unsubscribe" && req.method === "POST") {
+    const b = await body<{ endpoint?: string }>();
+    await d.db.run("DELETE FROM push_subscriptions WHERE endpoint = ?", String(b.endpoint ?? ""));
+    return json({ ok: true });
+  }
+  if (path === "/api/push/test" && req.method === "POST") {
+    const r = await notifyOnce(notifyDeps(d), `test:${now.getTime()}`, "test", { level: "loud", url: "#/more",
+      text: "✅ Notifications work\nYou'll get a ping like this for payments, and a loud one for every payment once you're over your plan." });
+    const err = r === "sent" ? null : (await d.db.first<{ last_error: string | null }>("SELECT last_error FROM notification_events WHERE dedupe_key = ?", `test:${now.getTime()}`))?.last_error;
+    return json({ status: r, error: err ?? null }, r === "sent" ? 200 : 502);
+  }
+  if (path === "/api/pair" && req.method === "POST") {
+    const t = await createPairingToken(d.db, now, 15);
+    if (!t.ok) return json({ error: "Too many links — wait 10 minutes." }, 429);
+    return json({ url: `${url.origin}/#/pair?t=${t.token}`, minutes: 15 });
+  }
+  if (path === "/api/devices" && req.method === "GET") {
+    const passkeys = await d.db.all("SELECT id, name, created_at, last_used_at FROM passkeys WHERE revoked_at IS NULL ORDER BY created_at");
+    const push = await d.db.all("SELECT endpoint, user_agent, created_at, last_ok_at FROM push_subscriptions ORDER BY created_at");
+    return json({ passkeys, push: push.map((p) => ({ ...p, endpoint: undefined, id: (p as { endpoint: string }).endpoint })), pushConfigured: !!vapidOf(d.env) });
+  }
+  if (path === "/api/passkeys/revoke" && req.method === "POST") {
+    const b = await body<{ id?: string }>();
+    const n = (await d.db.run("UPDATE passkeys SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL", now.toISOString(), String(b.id ?? ""))).changes;
+    return json({ ok: n === 1 }, n === 1 ? 200 : 404);
   }
 
   if (path === "/api/summary" && req.method === "GET") {

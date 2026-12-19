@@ -2,7 +2,7 @@
 // Paisa Watch guided setup: `npm run setup` (safe to re-run). `npm run setup -- --check` only verifies.
 // It never writes secrets to disk; generated values are shown once for your password manager.
 import { spawnSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHash, generateKeyPairSync, randomBytes } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import {
@@ -38,6 +38,30 @@ const tg = async (token, method, body) => {
   const r = await fetch(`https://api.telegram.org/bot${token}/${method}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}) });
   return r.json();
 };
+/** P-256 key pair for Web Push (VAPID), as base64url: public = uncompressed point, private = scalar d. */
+function vapidKeyPair() {
+  const jwk = generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey.export({ format: "jwk" });
+  const b = (x) => Buffer.from(x, "base64url");
+  return { publicKey: Buffer.concat([Buffer.from([4]), b(jwk.x), b(jwk.y)]).toString("base64url"), privateKey: jwk.d };
+}
+/** One-time Face ID setup link. Only its SHA-256 is stored in the database. */
+function makePairingLink(url, minutes = 60) {
+  const token = randomBytes(32).toString("hex");
+  const hash = createHash("sha256").update(token).digest("hex");
+  const now = new Date(), exp = new Date(now.getTime() + minutes * 60_000);
+  const sql = `INSERT INTO login_tokens (token_hash, created_at, expires_at) VALUES ('${hash}', '${now.toISOString()}', '${exp.toISOString()}')`;
+  if (!wrangler(["d1", "execute", DB, "--remote", "--command", sql]).ok) fail("Couldn't create the setup link (database write failed).");
+  return `${url}/#/pair?t=${token}`;
+}
+function printPairing(link) {
+  console.log(`\n${bold("Set up Face ID and notifications on your iPhone")} ${dim("(link works once, for 60 minutes)")}`);
+  console.log(`  ${bold(link)}`);
+  console.log(dim("  1. Open it in Safari on your iPhone (AirDrop it, or scan it — don't paste it anywhere public)."));
+  console.log(dim("  2. Tap Set up Face ID."));
+  console.log(dim("  3. Share → Add to Home Screen. Open Paisa from the Home Screen → Sign in with Face ID → Turn on notifications."));
+  console.log(dim("  Need a new link later (new phone, expired link)? `npm run pair`"));
+}
+
 const local = () => (existsSync(LOCAL) ? JSON.parse(readFileSync(LOCAL, "utf8")) : {});
 const saveLocal = (o) => writeFileSync(LOCAL, JSON.stringify({ ...local(), ...o }, null, 2) + "\n");
 
@@ -55,14 +79,23 @@ async function check() {
   const page = await fetch(`${url}/`).catch(() => null);
   line(!!page?.headers.get("content-security-policy")?.includes("script-src 'self'"), "Dashboard served with a strict security policy");
   const secrets = parseSecretNames(wrangler(["secret", "list"]).out);
-  for (const s of ["SMS_INGEST_TOKEN", "GMAIL_HMAC_SECRET", "API_TOKEN", "TELEGRAM_WEBHOOK_SECRET", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"]) line(secrets.includes(s), `secret ${s} set`);
-  console.log(`\nThen in Telegram send ${bold("/status")} to your bot: Gmail should be ✅ once the Apps Script poller runs.`);
+  for (const s of ["SMS_INGEST_TOKEN", "GMAIL_HMAC_SECRET", "API_TOKEN", "VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY", "VAPID_SUBJECT"]) line(secrets.includes(s), `secret ${s} set`);
+  console.log(dim(secrets.includes("TELEGRAM_BOT_TOKEN") ? "• Telegram bot connected (optional)" : "• Telegram not connected (optional — alerts go to your iPhone)"));
+  console.log(`\nThen open the dashboard → More: Gmail should be ✅ once the Apps Script poller runs, and "Send a test" should buzz your phone.`);
   rl.close();
   process.exit(ok ? 0 : 1);
 }
 
+async function pairOnly() {
+  const { url } = local();
+  if (!url) fail("No deployment recorded yet — run `npm run setup` first.");
+  printPairing(makePairingLink(url));
+  rl.close();
+}
+
 async function main() {
   if (args.has("--check")) return check();
+  if (args.has("--pair")) return pairOnly();
   console.log(bold("Paisa Watch setup") + dim(" — about 10 minutes. Safe to re-run; existing secrets are kept unless you pass --rotate."));
 
   step(1, "Cloudflare login");
@@ -100,19 +133,35 @@ async function main() {
   step(4, "Secrets");
   const have = new Set(parseSecretNames(wrangler(["secret", "list"]).out));
   const generated = {};
-  for (const name of ["SMS_INGEST_TOKEN", "GMAIL_HMAC_SECRET", "API_TOKEN", "TELEGRAM_WEBHOOK_SECRET"]) {
+  for (const name of ["SMS_INGEST_TOKEN", "GMAIL_HMAC_SECRET", "API_TOKEN"]) {
     if (have.has(name) && !args.has("--rotate")) { console.log(dim(`• ${name} already set (kept)`)); continue; }
     const value = randomBytes(32).toString("hex");
     if (!wrangler(["secret", "put", name], { input: value }).ok) fail(`Couldn't save ${name}.`);
     generated[name] = value;
     console.log(green(`✔ ${name} generated`));
   }
+  // iPhone notifications. Rotating these means every phone has to turn notifications on again.
+  if (!have.has("VAPID_PUBLIC_KEY") || !have.has("VAPID_PRIVATE_KEY") || args.has("--rotate-push")) {
+    const k = vapidKeyPair();
+    if (!wrangler(["secret", "put", "VAPID_PUBLIC_KEY"], { input: k.publicKey }).ok) fail("Couldn't save VAPID_PUBLIC_KEY.");
+    if (!wrangler(["secret", "put", "VAPID_PRIVATE_KEY"], { input: k.privateKey }).ok) fail("Couldn't save VAPID_PRIVATE_KEY.");
+    console.log(green("✔ notification keys generated"));
+  } else console.log(dim("• notification keys already set (kept)"));
+  if (!have.has("VAPID_SUBJECT")) wrangler(["secret", "put", "VAPID_SUBJECT"], { input: url });
 
-  step(5, "Telegram bot");
+  step(5, "Telegram bot (optional)");
   let botToken = "", chatId = null;
-  if (have.has("TELEGRAM_BOT_TOKEN") && !args.has("--telegram")) {
+  const wantTelegram = args.has("--telegram");
+  if (have.has("TELEGRAM_BOT_TOKEN") && !wantTelegram) {
     console.log(dim("• bot already configured (re-run with --telegram to change it)"));
+  } else if (!wantTelegram) {
+    console.log(dim("• skipped — alerts go to your iPhone as notifications. Want a Telegram bot as well? `npm run setup -- --telegram`"));
   } else {
+    if (!have.has("TELEGRAM_WEBHOOK_SECRET")) {
+      const v = randomBytes(32).toString("hex");
+      if (!wrangler(["secret", "put", "TELEGRAM_WEBHOOK_SECRET"], { input: v }).ok) fail("Couldn't save TELEGRAM_WEBHOOK_SECRET.");
+      generated.TELEGRAM_WEBHOOK_SECRET = v;
+    }
     console.log(`In Telegram, open ${bold("@BotFather")} → /newbot → pick a name → copy the token it gives you.`);
     botToken = await askHidden("Paste the bot token (hidden)");
     const me = await tg(botToken, "getMe").catch(() => null);
@@ -155,7 +204,7 @@ async function main() {
   s.rentPatterns = namesInput(await ask("Landlord / rent payee name"));
   const sql = settingsSql(s);
   if (sql && !wrangler(["d1", "execute", DB, "--remote", "--command", sql]).ok) fail("Couldn't save settings.");
-  console.log(green("✔ plan saved") + dim(" (change any time: /limit, /bill, /cap, or the dashboard's Plan tab)"));
+  console.log(green("✔ plan saved") + dim(" (change any time in the dashboard's Plan tab)"));
 
   step(7, "Done — values to copy (shown once; keep them in your password manager)");
   console.log(`Worker URL:            ${bold(url)}`);
@@ -163,7 +212,10 @@ async function main() {
   if (generated.GMAIL_HMAC_SECRET) console.log(`Apps Script secret:    ${bold(generated.GMAIL_HMAC_SECRET)}  → docs/SETUP.md step 4 (Script property GMAIL_HMAC_SECRET)`);
   if (generated.API_TOKEN) console.log(`API token (scripts):   ${bold(generated.API_TOKEN)}`);
   if (!generated.SMS_INGEST_TOKEN || !generated.GMAIL_HMAC_SECRET) console.log(dim("Kept secrets aren't shown (they can't be read back). Lost one? `npm run setup -- --rotate`, then update the Shortcut / Apps Script."));
-  console.log(`\nNext: 1) Apps Script Gmail poller (docs/SETUP.md §4)  2) iPhone Shortcuts (docs/IOS_SHORTCUTS.md)  3) send ${bold("/dashboard")} to the bot.`);
+  const hasPasskey = /"n":\s*[1-9]/.test(wrangler(["d1", "execute", DB, "--remote", "--json", "--command", "SELECT COUNT(*) AS n FROM passkeys WHERE revoked_at IS NULL"]).out);
+  if (!hasPasskey || args.has("--pair")) printPairing(makePairingLink(url));
+  else console.log(dim("\nFace ID is already set up. New phone? `npm run pair`"));
+  console.log(`\nNext: 1) Apps Script Gmail poller (docs/SETUP.md §4)  2) iPhone Shortcuts (docs/IOS_SHORTCUTS.md)`);
   console.log(`Verify anytime: ${bold("npm run setup -- --check")}`);
   rl.close();
 }

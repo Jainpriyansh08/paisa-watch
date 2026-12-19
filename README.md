@@ -1,29 +1,30 @@
 # Paisa Watch
 
-A private, single-user money system. It captures every payment from your IDFC FIRST credit cards, SBI (Google Pay UPI) and IDFC FIRST savings, keeps one deduplicated ledger in exact paise, tracks a salary-cycle budget (29th → 28th), and pings your iPhone on Telegram: quietly before the limit, loudly on **every** payment after it.
+A private, single-user money system. It captures every payment from your IDFC FIRST credit cards, SBI (Google Pay UPI) and IDFC FIRST savings, keeps one deduplicated ledger in exact paise, tracks a salary-cycle budget (29th → 28th), and sends iPhone notifications: quietly before the limit, loudly on **every** payment after it. The dashboard opens with Face ID.
 
 ```
 IDFC card emails ─► Gmail ─► Apps Script poller (5 min, HMAC-signed) ─┐
 SBI + IDFC SMS ─► iPhone Shortcuts automation (bearer token) ─────────┼─► Cloudflare Worker ─► D1 (SQLite) ledger
-Telegram commands, statement files, buttons ◄──────────────────────────────────────────────────┘          │
-                                                                                ├─► Telegram alerts, digests, reviews
-                                                                                └─► Dashboard (installable web app, Telegram sign-in)
+                                                                                                          │
+                                                                                ├─► iPhone notifications (Web Push), digests, reviews
+                                                                                ├─► Dashboard (Home Screen web app, Face ID sign-in)
+                                                                                └─► Telegram bot (optional)
 ```
 
 | | |
 |---|---|
 | Status | **Phases 1–4 built and tested locally — not yet deployed.** See [`PROGRESS.md`](PROGRESS.md). |
-| Cost | ₹0/month (Cloudflare Workers + D1 free tier, Telegram, Apps Script). |
-| Stack | TypeScript Worker, D1, Apps Script, iOS Shortcuts, Telegram Bot API. |
+| Cost | ₹0/month (Cloudflare Workers + D1 free tier, Apps Script, Web Push). |
+| Stack | TypeScript Worker, D1, Apps Script, iOS Shortcuts, Web Push + passkeys (no third-party libraries). Telegram Bot API optional. |
 
 ## Dashboard
-Send `/dashboard` to the bot, tap the link, then Add to Home Screen. Home shows Safe to Spend and how it's calculated; Spending lets you search, fix and add payments; Plan edits your limit, caps, bills and savings goals; More imports statements — including password-protected PDFs, read on your phone so the password never leaves it.
+`npm run setup` prints a one-time setup link: open it in Safari on your iPhone, set up Face ID, Add to Home Screen, then turn on notifications (More → Notifications). New phone later: `npm run pair`. Home shows Safe to Spend and how it's calculated; Spending lets you search, fix and add payments; Plan edits your limit, caps, bills and savings goals; More imports statements — including password-protected PDFs, read on your phone so the password never leaves it.
 
-## Ask in plain English (Telegram)
+## Ask in plain English (optional Telegram bot)
 “How much did I spend on Swiggy this month?” · “Can I afford 5000 on shopping?” · “Show payments above 3000” · “What subscriptions do I have?” · “How much can I spend per day until salary?” · “Where did I overspend this week?” · “How much did I save last cycle?” · “Why is Starbucks categorised as Coffee?”
 Answers are computed by rules from the ledger (no AI); anything not understood gets examples instead of a guess.
 
-## Telegram commands
+## Telegram commands (optional: `npm run setup -- --telegram`)
 
 | Daily | Reviews | Plan | Data |
 |---|---|---|---|

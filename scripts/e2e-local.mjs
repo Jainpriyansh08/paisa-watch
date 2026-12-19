@@ -5,7 +5,7 @@
 // Google Apps Script runtime (Gmail, UrlFetchApp, Properties…), the iPhone Shortcut's SMS posts, Cloudflare
 // cron triggers, and the dashboard in a real browser (Playwright). Prints PASS/FAIL per check.
 import { execFileSync, spawn } from "node:child_process";
-import { createHmac, randomBytes } from "node:crypto";
+import { generateKeyPairSync, createHmac, randomBytes } from "node:crypto";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -131,7 +131,9 @@ function run(cmd, args) { return execFileSync(cmd, args, { cwd: ROOT, encoding: 
 async function startWorker() {
   run("node", ["scripts/build-web.mjs"]);
   run("npx", ["wrangler", "d1", "migrations", "apply", "paisa-watch", "--local", "--persist-to", STATE]);
-  const vars = { ...S, TELEGRAM_BOT_TOKEN: BOT, TELEGRAM_CHAT_ID: CHAT, TELEGRAM_API_BASE: `http://127.0.0.1:${TG_PORT}` };
+  const jwk = generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey.export({ format: "jwk" });
+  const VAPID = { VAPID_PUBLIC_KEY: Buffer.concat([Buffer.from([4]), Buffer.from(jwk.x, "base64url"), Buffer.from(jwk.y, "base64url")]).toString("base64url"), VAPID_PRIVATE_KEY: jwk.d, VAPID_SUBJECT: "mailto:e2e@example.com" };
+  const vars = { ...S, ...VAPID, TELEGRAM_BOT_TOKEN: BOT, TELEGRAM_CHAT_ID: CHAT, TELEGRAM_API_BASE: `http://127.0.0.1:${TG_PORT}` };
   const args = ["wrangler", "dev", "--port", String(PORT), "--ip", "127.0.0.1", "--test-scheduled", "--persist-to", STATE];
   for (const [k, v] of Object.entries(vars)) args.push("--var", `${k}:${v}`);
   if (await fetch(`${BASE}/v1/health`, { signal: AbortSignal.timeout(2000) }).then(() => true).catch((e) => e.name === "TimeoutError")) {
@@ -304,6 +306,38 @@ async function main() {
   check("No CSP violations or page errors in the dashboard", (await page.evaluate(() => window.__csp || [])).length === 0 && problems.length === 0, [...problems].join("; "));
   const exp = await api("/api/export", { headers: { cookie } }).then((r) => r.json());
   check("Export contains everything", exp.transactions.length >= 50 && exp.goals.length === 1 && exp.obligations.length === 1, `${exp.transactions.length} txns`);
+
+  section("Face ID sign-in (passkeys: real browser + virtual authenticator)");
+  // WebAuthn needs a domain name, not an IP, so this part uses localhost.
+  const LBASE = BASE.replace("127.0.0.1", "localhost");
+  const pair = await api("/api/pair", { method: "POST", headers: { cookie, "x-pw": "1" } }).then((r) => r.json());
+  check("Dashboard creates a one-time setup link for a new device", /#\/pair\?t=[0-9a-f]{64}$/.test(pair.url ?? ""), JSON.stringify(pair));
+  const ctx2 = await browser.newContext({ ...devices["iPhone 13"] });
+  const p2 = await ctx2.newPage();
+  await p2.addInitScript(() => document.addEventListener("securitypolicyviolation", (e) => (window.__csp ||= []).push(e.violatedDirective)));
+  p2.on("pageerror", (e) => problems.push(e.message)); p2.on("dialog", (dg) => dg.accept());
+  const cdp = await ctx2.newCDPSession(p2);
+  await cdp.send("WebAuthn.enable");
+  await cdp.send("WebAuthn.addVirtualAuthenticator", { options: { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } });
+  await p2.goto(`${LBASE}/${pair.url.slice(pair.url.indexOf("#"))}`);
+  await p2.waitForSelector("#pk-go:not([disabled])"); await p2.click("#pk-go");
+  await p2.waitForSelector("#go-home", { timeout: 15000 }).catch(() => null);
+  check("Face ID set up from the link on a new iPhone", (await p2.textContent("#view")).includes("Face ID is set up"), (await p2.textContent("#view")).slice(0, 200));
+  check("Setup link removed from the address bar", !p2.url().includes("pair?t="), p2.url());
+  await p2.click("#go-home"); await p2.waitForSelector(".big");
+  check("New device sees the dashboard", (await p2.textContent(".big")).trim() === shown);
+  const reuse = await fetch(`${LBASE}/auth/passkey/register/options`, { method: "POST", headers: { "x-pw": "1", "content-type": "application/json" }, body: JSON.stringify({ token: pair.url.split("t=")[1] }) });
+  check("Setup link can't be used twice", reuse.status === 401, String(reuse.status));
+  await p2.goto(`${LBASE}/#/more`); await p2.waitForSelector("#logout");
+  check("More lists the Face ID device and the notification switch", (await p2.textContent("#view")).includes("Face ID devices") && !!(await p2.$("#push-on")));
+  await p2.click("#logout"); await p2.waitForSelector("#pk-go:not([disabled])");
+  check("Signed out → 'Sign in with Face ID' (no Telegram needed)", (await p2.textContent("#pk-go")).includes("Sign in with Face ID"));
+  await p2.click("#pk-go"); await p2.waitForSelector(".big", { timeout: 15000 }).catch(() => null);
+  check("Signed back in with Face ID", !!(await p2.$(".big")), (await p2.textContent("#view")).slice(0, 200));
+  await p2.goto(`${LBASE}/#/txn?id=does-not-exist`); await p2.waitForSelector(".txn, .empty", { timeout: 15000 }).catch(() => null);
+  check("Notification deep link opens the Spending screen", (await p2.textContent("#title")) === "Spending");
+  check("No CSP violations or page errors on the Face ID screens", (await p2.evaluate(() => window.__csp || [])).length === 0 && problems.length === 0, [...problems].join("; "));
+  await ctx2.close();
   await browser.close();
 
   section("Scheduled jobs (Cloudflare cron triggers)");

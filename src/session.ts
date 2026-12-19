@@ -21,17 +21,44 @@ export async function createLoginToken(db: Db, now: Date): Promise<{ ok: true; t
   return { ok: true, token };
 }
 
-/** Consumes a sign-in token (single use, unexpired) and opens a session. Returns the raw session id for the cookie. */
-export async function redeemLoginToken(db: Db, token: string, now: Date, userAgent: string | null): Promise<string | null> {
-  if (!/^[0-9a-f]{64}$/.test(token)) return null;
+/** Marks a one-time token used (single use, unexpired). Shared by Telegram sign-in links and passkey pairing links. */
+export async function consumeLoginToken(db: Db, token: string, now: Date): Promise<boolean> {
+  if (!/^[0-9a-f]{64}$/.test(token)) return false;
   const nowIso = now.toISOString();
   const claimed = await db.run("UPDATE login_tokens SET used_at = ? WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?",
     nowIso, await sha256Hex(token), nowIso);
-  if (!claimed.changes) return null;
+  return claimed.changes === 1;
+}
+
+/** True if the token exists, is unused and unexpired (doesn't consume it). */
+export async function loginTokenValid(db: Db, token: string, now: Date): Promise<boolean> {
+  if (!/^[0-9a-f]{64}$/.test(token)) return false;
+  return !!(await db.first("SELECT 1 AS x FROM login_tokens WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?", await sha256Hex(token), now.toISOString()));
+}
+
+/** Pairing link for adding a passkey on a new device (created from a signed-in dashboard). */
+export async function createPairingToken(db: Db, now: Date, minutes = 15): Promise<{ ok: true; token: string } | { ok: false; reason: "rate_limited" }> {
+  const recent = await db.first<{ n: number }>("SELECT COUNT(*) AS n FROM login_tokens WHERE created_at >= ?", new Date(now.getTime() - LINK_MINUTES * 60_000).toISOString());
+  if ((recent?.n ?? 0) >= 3) return { ok: false, reason: "rate_limited" };
+  const token = randomToken();
+  await db.run("INSERT INTO login_tokens (token_hash, created_at, expires_at) VALUES (?,?,?)",
+    await sha256Hex(token), now.toISOString(), new Date(now.getTime() + minutes * 60_000).toISOString());
+  return { ok: true, token };
+}
+
+/** Opens a 30-day session. Returns the raw session id for the cookie (only its hash is stored). */
+export async function createSession(db: Db, now: Date, userAgent: string | null): Promise<string> {
+  const nowIso = now.toISOString();
   const sid = randomToken();
   await db.run("INSERT INTO sessions (id_hash, created_at, expires_at, last_seen_at, user_agent) VALUES (?,?,?,?,?)",
     await sha256Hex(sid), nowIso, new Date(now.getTime() + SESSION_DAYS * 86_400_000).toISOString(), nowIso, (userAgent ?? "").slice(0, 200));
   return sid;
+}
+
+/** Consumes a sign-in token and opens a session. */
+export async function redeemLoginToken(db: Db, token: string, now: Date, userAgent: string | null): Promise<string | null> {
+  if (!(await consumeLoginToken(db, token, now))) return null;
+  return createSession(db, now, userAgent);
 }
 
 export function readCookie(req: Request, name: string): string | null {

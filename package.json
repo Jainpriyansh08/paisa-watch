@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "Private single-user money tracker: Gmail + SMS ingestion, deduplicated ledger, salary-cycle budgets, Telegram alerts.",
+  "description": "Private single-user money tracker: Gmail + SMS ingestion, deduplicated ledger, salary-cycle budgets, iPhone notifications.",
   "scripts": {
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
@@ -17,6 +17,7 @@
     "predeploy": "node scripts/build-web.mjs",
     "icons": "node scripts/make-icons.mjs",
     "setup": "node scripts/setup.mjs",
+    "pair": "node scripts/setup.mjs --pair",
     "e2e": "node scripts/e2e-local.mjs"
   },
   "devDependencies": {
@@ -25,6 +26,6 @@
     "pdfjs-dist": "^4.10.38",
     "typescript": "^5.6.3",
     "vitest": "^2.1.8",
-    "wrangler": "^3.99.0"
+    "wrangler": "^4.176.0"
   }
 }

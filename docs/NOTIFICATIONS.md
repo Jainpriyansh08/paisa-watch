@@ -1,5 +1,13 @@
 # Notifications
 
+## Delivery
+- **iPhone notifications (primary).** Web Push from the Worker to the Paisa Home Screen app (iOS 16.4+), sent through Apple's push service. Payloads are end-to-end encrypted to the phone (RFC 8291); Apple only relays ciphertext. Every subscribed device gets each alert; a device that unsubscribes (HTTP 404/410) is forgotten.
+- **Tap → the right screen:** a payment opens that payment (change its category there), "possible duplicate" opens Review, a suggested bill opens Plan, statements and sync problems open More.
+- **Quiet vs loud:** quiet alerts are sent as silent notifications with normal urgency; loud ones with sound and `Urgency: high`.
+- **Telegram (optional):** if a bot is connected, alerts also go there, with buttons. An alert counts as delivered if any channel accepted it.
+- No device and no bot: alerts are kept as `skipped` and visible in the dashboard.
+
+
 | Event | Level | Example |
 |---|---|---|
 | Payment, under every threshold | quiet (no sound) | `₹525 · TATA STARBUCKS (Coffee)` / `₹48,200 left · ~₹5,355/day for 9 day(s)` |
@@ -26,9 +34,9 @@ Rules:
 - Projections are labelled "estimate". Possible duplicates carry a warning line.
 - Failed sends are retried by cron (max 5 attempts within 24 h) and visible in `/status`.
 
-iOS reality: "loud" means a normal Telegram notification with sound. It does **not** bypass Focus or silent mode. To make it effective, allow the Telegram bot chat in your Focus settings and give it a distinct sound — see SETUP step 6.
+iOS reality: "loud" means a normal notification with sound. Web apps can't send Time Sensitive or Critical alerts, so it does **not** bypass Focus or silent mode. Add Paisa to your Focus allow-lists and use Persistent banners — see SETUP step 6.
 
-## Buttons (Phase 2)
+## Telegram buttons (optional bot)
 - Every spend alert has **✏️ Change category**; uncategorised alerts show the picker directly. After choosing, **Always for <merchant>** creates a rule (applied to earlier uncategorised payments from that merchant too). Payment gateways (ICICI, Razorpay, PayU…) never become rules.
 - `/review` sends each open item with actions: merge / keep both, keep / remove, confirm own transfer, or the category picker.
 - Statement previews carry **Import / Cancel**.

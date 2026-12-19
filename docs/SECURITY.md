@@ -8,7 +8,8 @@ Bank passwords, UPI PINs, card numbers/CVV, OTPs. Access is read-only: Gmail sco
 |---|---|---|
 | `POST /v1/ingest/gmail` | HMAC-SHA256 over `timestamp.body`, ±5 min | Replays inside the window are harmless (idempotent). |
 | `POST /v1/ingest/sms` | Bearer token (≥24 chars, constant-time compare) | iOS Shortcuts cannot compute HMACs, so a long random token + rate limit (30/min) + idempotency. Rotate if the phone is lost. |
-| `POST /v1/telegram` | Telegram `secret_token` header | Replies only to your chat id; strangers are ignored. |
+| `POST /auth/passkey/*` | Pairing link or session (register); passkey signature (login) | WebAuthn with user verification required (Face ID / passcode). Challenges single-use, 5 min, max 30 open. Requires `X-PW` header. |
+| `POST /v1/telegram` | Telegram `secret_token` header | Optional bot. Replies only to your chat id; strangers are ignored. |
 | `GET /v1/summary`, `/v1/export`, `POST /v1/import…`, `/v1/replay`, `/v1/transactions/:id/unmerge` | Bearer `API_TOKEN` | Private API (future dashboard). Uploads capped at 2 MB. |
 | `GET /v1/health` | none | Returns `{ok:true}` only. |
 
@@ -24,15 +25,16 @@ Statements: the decoded file text is stored in `import_jobs.content` only until 
 |---|---|
 | Google | Already has your emails; Apps Script runs in your account. |
 | Cloudflare | Ledger data at rest (D1) and in transit. |
-| Telegram | Alert text: amount, merchant, totals. Not end-to-end encrypted (bot chats never are). |
-| Apple | Shortcuts runs on-device. |
+| Apple | Shortcuts runs on-device. Push service relays notifications **encrypted end-to-end to your phone** (it sees only the device endpoint, size and timing). Passkeys sync via iCloud Keychain (end-to-end encrypted). |
+| Telegram (only if you connect the optional bot) | Alert text: amount, merchant, totals. Not end-to-end encrypted (bot chats never are). |
 No AI provider receives data. Any future AI categorisation would send merchant names only, opt-in.
 
 ## Rotation
-`openssl rand -hex 32` → `wrangler secret put NAME` → update the Shortcut / Script property. Telegram: `/revoke` in BotFather, then reset the webhook.
+`openssl rand -hex 32` → `wrangler secret put NAME` → update the Shortcut / Script property. Notification keys: `npm run setup -- --rotate-push`, then turn notifications on again on each device. Telegram: `/revoke` in BotFather, then reset the webhook.
 
 ## Dashboard
-- Sign-in by one-time Telegram link → 30-day session (see DECISIONS ADR-010). Turn on **Telegram two-step verification**: the dashboard is as safe as your Telegram account.
+- Sign-in with **Face ID / Touch ID passkeys** → 30-day session (ADR-013). The first passkey needs a one-time setup link printed on your computer by `npm run setup`/`npm run pair` (60 min, single use, only its hash stored); more devices need a signed-in dashboard (More → Add a device, 15 min). Only public keys are stored; a lost phone: More → Face ID devices → ✕, then "Sign out everywhere".
+- Optional Telegram sign-in links still work if a bot is connected — then the dashboard is also as safe as your Telegram account (turn on Telegram two-step verification).
 - `/api/*` requires the session cookie (`HttpOnly; Secure; SameSite=Strict`); changes also require the `X-PW` header.
 - Headers on every page/API response: strict CSP (no inline script/style, `frame-ancestors 'none'`), `nosniff`, `no-referrer`, HSTS, `X-Frame-Options: DENY`.
 - Merchant names and bank text are untrusted: the UI escapes every value; a browser test renders `<img onerror=…>` as plain text and checks nothing executes.
