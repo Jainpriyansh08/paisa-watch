@@ -310,7 +310,7 @@ async function main() {
   n = await count();
   check("Daily digest runs", (await cron("30 16 * * *")).ok && !!(await reply(n, (c) => c.body.text.startsWith("🌙 Daily summary"))));
   n = await count();
-  check("Weekly review runs", (await cron("30 15 * * 0")).ok && !!(await reply(n, (c) => c.body.text.startsWith("📊 Week"))));
+  check("Weekly review runs", (await cron("30 15 * * SUN")).ok && !!(await reply(n, (c) => c.body.text.startsWith("📊 Week"))));
   check("Minute and 10-minute maintenance run cleanly", (await cron("* * * * *")).ok && (await cron("*/10 * * * *")).ok);
   // The salary that arrived today started a new cycle, so the 10-minute job closes the old one with a review.
   check("Cycle review sent when the salary starts a new cycle", !!(await reply({ s: 0, e: 0 }, (c) => c.body.text.startsWith("🧾 Salary cycle"))) || new Date(Date.now() + 330 * 60000).getUTCMinutes() % 30 < 20);

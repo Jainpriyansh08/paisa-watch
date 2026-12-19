@@ -16,7 +16,7 @@ It walks a compressed salary cycle — card alerts, duplicates, OTP refusal, ren
 | `* * * * *` | every minute | due reminders; continue a chunked statement import |
 | `*/10 * * * *` | every 10 min | :00/:30 retry failed alerts + recover half-processed messages · :10/:40 staleness checks, expire previews, prune old raw text · :20/:50 cycle review when a new cycle starts, daily scan for recurring bills |
 | `30 16 * * *` | 22:00 daily | daily summary |
-| `30 15 * * 0` | Sun 21:00 | weekly review |
+| `30 15 * * SUN` | Sun 21:00 | weekly review |
 
 ## Health at a glance
 Telegram `/status`: ✅ ok · ⚠️ stale · ❌ error · ⚪ never seen, per source, plus the count of unparsed messages.

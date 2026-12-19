@@ -210,7 +210,7 @@ export async function handle(req: Request, d: AppDeps): Promise<Response> {
  * "*\/10 * * * *" maintenance, rotated by slot so each run stays small:
  *                  :00/:30 retries + orphan recovery · :10/:40 source staleness + housekeeping · :20/:50 cycle review + bill detection.
  * "30 16 * * *"   22:00 IST daily digest.
- * "30 15 * * 0"   Sunday 21:00 IST weekly review.
+ * "30 15 * * SUN"   Sunday 21:00 IST weekly review.
  */
 export async function cron(d: AppDeps, cronExpr: string): Promise<void> {
   const cfg = await loadConfig(d.db);
@@ -245,7 +245,7 @@ export async function cron(d: AppDeps, cronExpr: string): Promise<void> {
     await notifyOnce(nd, `digest:${today}`, "digest", { level: "quiet", text: `🌙 Daily summary\n${await todayText(d, cfg)}` });
     return;
   }
-  if (cronExpr === "30 15 * * 0") {
+  if (cronExpr === "30 15 * * SUN") {
     await notifyOnce(nd, `weekly:${today}`, "weekly_review", { level: "quiet", text: await weeklyReviewText(d.db, cfg, today) });
     return;
   }

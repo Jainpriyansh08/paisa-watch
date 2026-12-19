@@ -248,14 +248,14 @@ describe("reviews and plan", () => {
     await txn("2026-11-18", 12_999_00, "CROMA", { category: "Shopping" });
     for (let i = 0; i < 8; i++) await txn(`2026-11-0${(i % 8) + 1}`, 30000, "CHAI POINT", { category: "Coffee" });
     now = new Date("2026-11-22T15:30:00Z"); // Sunday
-    await measure("weekly cron", () => cron(d, "30 15 * * 0"));
+    await measure("weekly cron", () => cron(d, "30 15 * * SUN"));
     const t = last().text;
     expect(t).toContain("📊 Week 16 Nov – 22 Nov");
     expect(t).toContain("Spent ₹16,499");
     expect(t).toContain("Food delivery: ₹3,500");
     expect(t).toContain("Stood out:");
     expect(t).toContain("₹12,999 at CROMA");
-    await cron(d, "30 15 * * 0");
+    await cron(d, "30 15 * * SUN");
     expect(sends.filter((s) => s.text.startsWith("📊"))).toHaveLength(1);
   });
 
