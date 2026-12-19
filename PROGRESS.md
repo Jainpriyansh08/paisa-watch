@@ -6,7 +6,7 @@ _Last updated: 2026-12-20_
 - Alerts arrive as iPhone notifications from the Paisa Home Screen app (Web Push, encrypted end-to-end to the phone); tapping opens the payment, Review, Plan or More.
 - Dashboard sign-in with Face ID (passkeys). First phone: one-time link from `npm run setup` / `npm run pair`; more devices: More → Add a device.
 - `npm run setup` no longer asks for Telegram (optional with `--telegram`); generates notification keys; prints the Face ID setup link.
-- Verified: 198 unit tests (13 new: passkey sign-up/sign-in, replay/forgery/wrong-site rejection, push encryption + VAPID signature), local end-to-end 53/53 including Face ID setup and sign-in in a real browser with a virtual authenticator, encryption cross-checked with the independent `http_ece` library. **Not yet verified on a real iPhone** — first thing to check after deploy.
+- Verified: 198 unit tests (13 new: passkey sign-up/sign-in, replay/forgery/wrong-site rejection, push encryption + VAPID signature), local end-to-end 53/53 including Face ID setup and sign-in in a real browser with a virtual authenticator, encryption cross-checked with the independent `http_ece` library. **Verified on the real iPhone (2026-12-20):** Face ID setup, Home Screen sign-in and the test notification all worked.
 
 ## Current state
 **All planned phases complete. Tested locally. Not deployed.** GitHub push blocked (Claude's GitHub sign-in refused) — local commits waiting to be pushed. Nothing is connected to your real accounts yet.

@@ -20,7 +20,7 @@ Create **two** automations (one for "debited", one for "credited"):
 7. Done. Repeat for `credited`.
 
 ## Test
-Make a ₹1 UPI payment to yourself or a friend. Expect, within seconds: the iOS automation banner, then a Telegram message. Send the same test twice? The second is ignored as a duplicate.
+Make a ₹1 UPI payment to yourself or a friend. Expect, within seconds: the iOS automation banner, then a Paisa notification. Send the same test twice? The second is ignored as a duplicate.
 
 ## Limits to know
 - No historical SMS access on iOS — only messages arriving after setup. Older months come from statements.
