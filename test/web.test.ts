@@ -286,3 +286,19 @@ describe("dashboard API", () => {
     expect(peaks.filter(([, n]) => n > 50), JSON.stringify(peaks)).toEqual([]);
   });
 });
+
+describe("re-read button", () => {
+  it("POST /api/replay needs a session and the X-PW header, then records the stored message once, silently", async () => {
+    await inner.run(`INSERT INTO raw_events (id, source, source_event_id, sender, body, received_at, ingested_at, live, status, parser, detail)
+      VALUES ('r1','sms','h1','VM-SBIUPI',?, ?, ?, 1, 'unparsed', 'sbi_sms_v0', 'old parser')`,
+      F.sbiDebit("75", "OLD FORMAT SHOP", "512345678960"), now.toISOString(), now.toISOString());
+    expect((await req("/api/replay", { method: "POST", pw: true })).status).toBe(401);
+    const c = await signIn();
+    expect((await req("/api/replay", { method: "POST", cookie: c })).status).toBe(403);
+    const before = tgTexts.length;
+    expect(await (await post("/api/replay", c)).json()).toMatchObject({ examined: 1, recovered: 1, still: 0 });
+    expect(await (await post("/api/replay", c)).json()).toMatchObject({ examined: 0, recovered: 0 });
+    expect(await inner.first("SELECT COUNT(*) AS n FROM transactions")).toEqual({ n: 1 });
+    expect(tgTexts.length).toBe(before);
+  });
+});

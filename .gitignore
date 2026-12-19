@@ -4,3 +4,6 @@ node_modules
 *.local.*
 .env*
 src/web-assets.ts
+apps-script/Local.gs
+apps-script/.clasp.json
+.clasprc.json

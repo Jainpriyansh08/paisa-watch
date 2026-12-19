@@ -17,8 +17,10 @@ describe("setup helpers", () => {
     expect(findD1Id("not json", "paisa-watch")).toBeNull();
   });
   it("writes the id into the real wrangler.toml without touching anything else", () => {
-    const toml = readFileSync(`${import.meta.dirname}/../wrangler.toml`, "utf8");
-    expect(hasRealDatabaseId(toml)).toBe(false); // the committed file keeps the placeholder
+    // A checkout where setup already ran holds a real id; put the placeholder back for the test.
+    const toml = readFileSync(`${import.meta.dirname}/../wrangler.toml`, "utf8")
+      .replace(/database_id = "[0-9a-f-]{36}"/, 'database_id = "REPLACE_WITH_ID_FROM_wrangler_d1_create"');
+    expect(hasRealDatabaseId(toml)).toBe(false);
     const out = setDatabaseId(toml, ID);
     expect(hasRealDatabaseId(out)).toBe(true);
     expect(out.replace(ID, "REPLACE_WITH_ID_FROM_wrangler_d1_create")).toBe(toml);

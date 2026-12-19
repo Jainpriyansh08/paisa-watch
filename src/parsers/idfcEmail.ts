@@ -6,7 +6,21 @@ const P = "idfc_email_v1";
 const AMT = String.raw`([\d,]+(?:\.\d{1,2})?)`;
 
 const SPEND = new RegExp(
-  String.raw`INR\s*${AMT}\s+spent on your IDFC FIRST BANK Credit Card ending\s+X+(\d{4})\s+at\s+(.+?)\s+on\s+(\d{1,2}\s+[A-Za-z]{3}\s+\d{4})`, "i");
+  // Two wordings seen: "INR 1.00 spent on your …" and (2026) "INR 258.00 was spent using your …",
+  // the latter followed by "at 11:05 AM".
+  String.raw`INR\s*${AMT}\s+(?:was\s+)?spent\s+(?:on|using)\s+your IDFC FIRST BANK Credit Card ending\s+X+(\d{4})\s+at\s+(.+?)\s+on\s+(\d{1,2}\s+[A-Za-z]{3}\s+\d{4})(?:\s+at\s+(\d{1,2}):(\d{2})\s*(AM|PM)?)?`, "i");
+
+/** "11:05" + "PM" → "23:05:00"; null when the mail has no time. */
+function clock(h?: string, m?: string, ap?: string): string | null {
+  if (!h || !m) return null;
+  let hh = Number(h);
+  if (hh > 23 || Number(m) > 59) return null;
+  if (ap) {
+    if (hh < 1 || hh > 12) return null;
+    hh = (hh % 12) + (ap.toUpperCase() === "PM" ? 12 : 0);
+  }
+  return `${String(hh).padStart(2, "0")}:${m}:00`;
+}
 const REFUND = new RegExp(
   String.raw`Transaction of INR\s*${AMT}\s+made at\s*(.*?)\s*on\s+(\d{2}-\d{2}-\d{4})\s+has been refunded to your IDFC FIRST Bank Credit Card ending\s+X+(\d{4})`, "i");
 const PAYMENT = new RegExp(
@@ -25,7 +39,7 @@ export function parseIdfcEmail(subject: string, body: string): ParseResult {
   if (m) {
     return { type: "txn", parser: P, txn: {
       accountKind: "credit_card", institution: "IDFC FIRST", accountMask: m[2]!, direction: "debit",
-      amountPaise: parseRupeesToPaise(m[1]!), txnDate: parseBankDate(m[4]!), txnTime: null,
+      amountPaise: parseRupeesToPaise(m[1]!), txnDate: parseBankDate(m[4]!), txnTime: clock(m[5], m[6], m[7]),
       counterparty: m[3]!.trim(), reference: null, hint: "purchase", confidence: "high" } };
   }
   m = REFUND.exec(text);

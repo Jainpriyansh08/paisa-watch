@@ -63,6 +63,10 @@ npx wrangler d1 execute paisa-watch --remote --command "INSERT OR REPLACE INTO s
 ```
 
 ## 4. Gmail poller (Apps Script)
+**Quick way:** turn on the Apps Script API once at https://script.google.com/home/usersettings, then run `npm run gmail`.
+It signs you in to Google (`clasp`), makes a fresh `GMAIL_HMAC_SECRET` (saved to Cloudflare and to the git-ignored
+`apps-script/Local.gs`, never printed), creates the "Paisa Watch" script and uploads it. Then open the script, choose
+`setup` → Run → approve (step 4 below). **Manual way:**
 1. Open https://script.google.com → New project → name it "Paisa Watch".
 2. Paste `apps-script/Code.gs`. Project Settings → tick "Show appsscript.json" → paste `apps-script/appsscript.json`.
 3. Project Settings → Script properties: `WORKER_URL`, `GMAIL_HMAC_SECRET` (same value as the Worker).

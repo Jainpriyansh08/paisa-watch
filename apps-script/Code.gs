@@ -19,6 +19,8 @@ function props_() { return PropertiesService.getScriptProperties(); }
 
 /** Installs the 5-minute trigger (idempotent). */
 function setup() {
+  // `npm run gmail` uploads a Local.gs with LOCAL_CONFIG (Worker URL + secret); move it into Script properties.
+  if (typeof LOCAL_CONFIG !== 'undefined' && LOCAL_CONFIG.WORKER_URL) props_().setProperties(LOCAL_CONFIG);
   ScriptApp.getProjectTriggers().forEach(function (t) {
     if (t.getHandlerFunction() === 'poll') ScriptApp.deleteTrigger(t);
   });

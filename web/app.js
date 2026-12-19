@@ -516,7 +516,7 @@ async function renderMore() {
     <section class="card"><h2>Status</h2>
       ${st.sources.map((s) => `<div class="row"><span>${icon[s.state]} ${esc(s.source)}</span><span class="small muted">last ${esc(ago(s.lastEventAt ?? s.lastSeenAt))}</span></div>${s.lastError ? `<p class="small bad-text">${esc(s.lastError)}</p>` : ""}`).join("")}
       ${st.failedNotifications ? `<p class="small">⚠️ ${st.failedNotifications} alert(s) failed to send.</p>` : ""}
-      ${st.unparsed.length ? `<details><summary>${st.unparsed.length} message(s) couldn't be read</summary>${st.unparsed.map((u) => `<div class="small muted">${esc(u.source)} · ${esc(u.sender ?? "")} · ${esc(u.received_at.slice(0, 10))} · ${esc(u.detail ?? "")}</div>`).join("")}<p class="small muted">After a parser update they can be re-read (POST /v1/replay with your API token).</p></details>` : ""}
+      ${st.unparsed.length ? `<details><summary>${st.unparsed.length} message(s) couldn't be read</summary>${st.unparsed.map((u) => `<div class="small muted">${esc(u.source)} · ${esc(u.sender ?? "")} · ${esc(u.received_at.slice(0, 10))} · ${esc(u.detail ?? "")}</div>`).join("")}<div class="actions"><button id="replay">Re-read them</button></div><p id="replay-msg" class="small muted" aria-live="polite">After an app update, this tries them again. Old messages don't send alerts.</p></details>` : ""}
       <p class="small muted">SMS has no heartbeat — silence can mean no payments, or a stopped Shortcut.</p>
     </section>
     ${imports.items.length ? `<section class="card"><h2>Recent imports</h2>${imports.items.slice(0, 8).map((j) => `<div class="row"><span>${esc(j.file_name ?? "statement")}<br><span class="small muted">${esc(j.account_id ?? "?")} · ${esc(j.created_at.slice(0, 10))}</span></span><span class="pill ${j.status === "committed" ? "good" : j.status === "failed" ? "bad" : ""}">${esc(j.status)}</span></div>`).join("")}</section>` : ""}
@@ -564,6 +564,20 @@ async function renderMore() {
   $("#push-test").onclick = async () => {
     const r = await api("/api/push/test", { method: "POST", allowError: true });
     $("#push-msg").textContent = r.status === "sent" ? "Sent — it should arrive in a few seconds." : r.status === "skipped" ? "No device gets notifications yet — tap Turn on first." : `Couldn't send: ${r.error ?? "unknown error"}`;
+  };
+  if ($("#replay")) $("#replay").onclick = async () => {
+    $("#replay").disabled = true;
+    const total = { recovered: 0, ignored: 0, still: 0 };
+    try {
+      for (let i = 0; i < 40; i++) { // 3 per call; stop once a call makes no progress
+        const r = await api("/api/replay", { method: "POST" });
+        total.recovered += r.recovered; total.ignored += r.ignored; total.still = r.still;
+        $("#replay-msg").textContent = `Recorded ${total.recovered}, skipped ${total.ignored}…`;
+        if (r.recovered + r.ignored === 0) break;
+      }
+      toast(`Recorded ${total.recovered} payment(s)`);
+      route();
+    } catch (e) { $("#replay-msg").textContent = e.message; $("#replay").disabled = false; }
   };
   $("#pair").onclick = async () => {
     const r = await api("/api/pair", { method: "POST", allowError: true });

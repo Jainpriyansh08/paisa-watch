@@ -11,6 +11,16 @@ describe("IDFC FIRST emails", () => {
     expect(t).toMatchObject({ accountKind: "credit_card", accountMask: "0001", direction: "debit", amountPaise: 177900,
       txnDate: "2026-11-19", txnTime: null, counterparty: "Sprintpro", reference: null });
   });
+  it("2026 wording: 'was spent using', with a 12-hour time", () => {
+    const mail = (amt: string, merchant: string, date: string, time: string) =>
+      `\r\n\r\n    Dear Cardmember,\r\n   Your transaction was successful!\r\n\r\n   INR ${amt} was spent using your IDFC FIRST Bank Credit Card ending XX0001 at ${merchant} on ${date} at ${time}. Available Limit: INR 30000.00 Also, enjoy Zero Forex Markup on all international transactions on Credit Card. Didn't make this transaction?`;
+    expect(txn(parseIdfcEmail(" Debit Alert: Your IDFC FIRST Bank Credit Card", mail("258.00", "Urban Company Limite", "19 DEC 2026", "11:05 AM"))))
+      .toMatchObject({ accountMask: "0001", direction: "debit", amountPaise: 25800, txnDate: "2026-12-19", txnTime: "11:05:00",
+        counterparty: "Urban Company Limite", hint: "purchase" });
+    expect(txn(parseIdfcEmail("", mail("4504.00", "AMAZONIN", "18 DEC 2026", "01:49 PM"))).txnTime).toBe("13:49:00");
+    expect(txn(parseIdfcEmail("", mail("25.00", "M23D86GR076WM", "19 DEC 2026", "12:10 AM"))).txnTime).toBe("00:10:00");
+    expect(txn(parseIdfcEmail("", mail("199.45", "CTRLX TECHNOLOGIES P", "18 DEC 2026", "12:30 PM")))).toMatchObject({ amountPaise: 19945, txnTime: "12:30:00" });
+  });
   it("merchant names with dots/spaces", () => {
     expect(txn(parseIdfcEmail("", F.idfcSpend("525.00", "TATA STARBUCKS PRIVA", "02 NOV 2026"))).counterparty).toBe("TATA STARBUCKS PRIVA");
   });

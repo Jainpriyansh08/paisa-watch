@@ -10,7 +10,7 @@ import type { Deps } from "./ingest";
 import { addObligation, inferBillKind, setObligationStatus } from "./obligations";
 import { fromBase64 } from "./documents";
 import { addGoal, goalProgress, parseTargetDate } from "./goals";
-import { confirmSelfTransfer, keepReview, mergeReview, ruleFromTxn, setCategory, unmerge, voidReview } from "./review";
+import { confirmSelfTransfer, keepReview, mergeReview, replayUnparsed, ruleFromTxn, setCategory, unmerge, voidReview } from "./review";
 import {
   clearCookie, consumeLoginToken, createLoginToken, createPairingToken, createSession, loginTokenValid, redeemLoginToken,
   revokeAllSessions, revokeSession, sessionCookie, sessionFor,
@@ -167,6 +167,10 @@ export async function handleWeb(req: Request, d: AppDeps): Promise<Response | nu
       text: "✅ Notifications work\nYou'll get a ping like this for payments, and a loud one for every payment once you're over your plan." });
     const err = r === "sent" ? null : (await d.db.first<{ last_error: string | null }>("SELECT last_error FROM notification_events WHERE dedupe_key = ?", `test:${now.getTime()}`))?.last_error;
     return json({ status: r, error: err ?? null }, r === "sent" ? 200 : 502);
+  }
+  if (path === "/api/replay" && req.method === "POST") {
+    // Same as POST /v1/replay, for a signed-in phone: re-reads up to 3 unreadable messages per call.
+    return json(await replayUnparsed(dp));
   }
   if (path === "/api/pair" && req.method === "POST") {
     const t = await createPairingToken(d.db, now, 15);
