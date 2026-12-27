@@ -1,6 +1,6 @@
 // Paisa Watch dashboard. Plain ES modules, no framework. The only third-party code is pdf.js
 // (Mozilla, Apache-2.0), loaded on demand to read statement PDFs on this device.
-import { extractPages, pdfToRows, rowsToTsv } from "./pdfrows.js";
+import { extractPages, gpayAccountId, gpayFromPages, GPAY_TSV_HEADER, pdfToRows, rowsToTsv } from "./pdfrows.js";
 // Every dynamic value is inserted through esc() — never trust merchant names or bank text.
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -141,6 +141,8 @@ function afterSignIn(justPaired) {
     return;
   }
   if (standalone() && "Notification" in window && Notification.permission === "default") return renderNotifyPrompt();
+  // iPhone can silently expire a push subscription; re-register on every open so alerts keep arriving.
+  if ("Notification" in window && Notification.permission === "granted") enablePush().catch(() => {});
   route();
 }
 
@@ -176,7 +178,7 @@ function renderNotifyPrompt() {
 
 // ---------- home ----------
 async function renderHome() {
-  const [{ summary: s, sources }, goals] = await Promise.all([api("/api/summary"), api("/api/goals")]);
+  const [{ summary: s, sources, investments: inv }, goals] = await Promise.all([api("/api/summary"), api("/api/goals")]);
   const stale = sources.filter((x) => x.state === "stale" || x.state === "error");
   $("#banner").textContent = stale.length ? `⚠️ ${stale.map((x) => x.source).join(", ")} ${stale.length > 1 ? "are" : "is"} not syncing — totals may be incomplete. See More → Status.` : "";
   setBadge(s.openReview);
@@ -211,6 +213,10 @@ async function renderHome() {
     ${s.caps.length ? `<section class="card"><h2>Category caps</h2>${s.caps.map((c) => `
       <div><div class="row"><span>${esc(c.category)}</span><span class="amount">${rupees(c.spentPaise)} <span class="muted small">/ ${rupees(c.limitPaise)}</span></span></div>
       <div class="bar ${barClass(c.spentPaise, c.limitPaise)}"><i data-w="${pct(c.spentPaise, c.limitPaise)}"></i></div></div>`).join("")}</section>` : ""}
+    ${inv && inv.byFund.length ? `<section class="card"><h2>Invested this cycle</h2>
+      <div class="row"><span><b>Mutual fund purchases</b><br><span class="small muted">From fund-house and INDmoney emails</span></span><span class="amount good-text">${rupees(inv.totalPaise)}</span></div>
+      ${inv.byFund.map((f) => `<div class="row"><span>${esc(f.fund)}<br><span class="small muted">${f.count} purchase${f.count > 1 ? "s" : ""} · last ${esc(shortDate(f.lastDate))}</span></span><span class="amount">${f.paise ? rupees(f.paise) : "—"}</span></div>`).join("")}
+      ${inv.unknownAmount ? `<p class="small muted">${inv.unknownAmount} purchase(s) without an amount in the email yet.</p>` : ""}</section>` : ""}
     <section class="card"><h2>Where it went</h2>
       ${s.byCategory.filter((c) => c.paise > 0).slice(0, 8).map((c) => `
         <a class="row link-row" href="#/txns?category=${encodeURIComponent(c.category)}&from=${s.cycle.start}&to=${s.cycle.end}">
@@ -633,13 +639,15 @@ async function pdfToTsv(bytes, out) {
   }
   pass.value = ""; // forget the password as soon as the file is open
   $("#pdf-pass-box").hidden = true;
+  const gpay = gpayFromPages(r.pages);
+  if (gpay) return { gpay };
   const { rows, headerFound } = pdfToRows(r.pages);
   if (!headerFound) {
     pendingImport = null;
     out.innerHTML = '<p class="bad-text">Couldn\'t find a transaction table in this PDF (looked for Date, Description and Debit/Credit or Amount columns). If it\'s a statement, send a redacted first page so the layout can be supported.</p>';
     return null;
   }
-  return rowsToTsv(rows);
+  return { tsv: rowsToTsv(rows) };
 }
 
 let pendingImport = null;
@@ -648,9 +656,10 @@ async function doImport(input) {
   let body = input.bytes, filename = input.name;
   if (isPdfBytes(input.bytes)) {
     pendingImport = input;
-    const tsv = await pdfToTsv(input.bytes, out);
-    if (tsv === null) return; // waiting for a password: the next Preview retries pendingImport
-    body = new TextEncoder().encode(tsv);
+    const res = await pdfToTsv(input.bytes, out);
+    if (res === null) return; // waiting for a password: the next Preview retries pendingImport
+    if (res.gpay) { pendingImport = null; return importGpay(res.gpay, input, out); }
+    body = new TextEncoder().encode(res.tsv);
     filename = `${input.name}.tsv`;
   }
   pendingImport = null;
@@ -669,18 +678,68 @@ async function doImport(input) {
   };
   if (!nothing) $("#commit").onclick = async () => {
     $("#commit").disabled = true;
-    // Large files are applied in chunks; keep asking until done (the server also finishes in the background).
-    for (let i = 0; i < 200; i++) {
-      const c = await api(`/api/import/${r.jobId}/commit`, { method: "POST", allowError: true });
-      if (c.ok && c.done) { await finishDoc(); const k = c.summary.committed; out.innerHTML = `<p>✅ Imported: ${k.linked} confirmed · ${k.created} added · ${k.review} to review.</p>`; return; }
-      if (!c.ok) { out.innerHTML = `<p>${esc(c.error ?? "Import stopped")} — it will finish in the background if it was already started.</p>`; return; }
-      if (c.remaining === null) { // another run (the background job) is applying a chunk right now: wait, then ask again
-        out.innerHTML = '<p class="muted small">Importing…</p>';
-        await new Promise((res) => setTimeout(res, 3000));
-        continue;
-      }
-      out.innerHTML = `<p class="muted small">Importing… ${c.remaining} row(s) left</p>`;
+    const k = await commitAll(r.jobId, out, "");
+    if (k) { await finishDoc(); out.innerHTML = `<p>✅ Imported: ${k.linked} confirmed · ${k.created} added · ${k.review} to review.</p>`; }
+  };
+}
+
+/** Applies one import job; large files go in chunks (the server also finishes in the background). Returns counts, or null if stopped. */
+async function commitAll(jobId, out, label) {
+  for (let i = 0; i < 200; i++) {
+    const c = await api(`/api/import/${jobId}/commit`, { method: "POST", allowError: true });
+    if (c.ok && c.done) return c.summary.committed;
+    if (!c.ok) { out.innerHTML = `<p>${esc(c.error ?? "Import stopped")} — it will finish in the background if it was already started.</p>`; return null; }
+    if (c.remaining === null) { // another run (the background job) is applying a chunk right now: wait, then ask again
+      out.innerHTML = `<p class="muted small">Importing${esc(label)}…</p>`;
+      await new Promise((res) => setTimeout(res, 3000));
+      continue;
     }
+    out.innerHTML = `<p class="muted small">Importing${esc(label)}… ${c.remaining} row(s) left</p>`;
+  }
+  return null;
+}
+
+/**
+ * Google Pay statement: one PDF covering several of your accounts. Each account becomes its own import
+ * (matched against what SMS and email already recorded, by UPI id first), previewed together, applied together.
+ */
+async function importGpay(g, input, out) {
+  out.innerHTML = '<p class="muted small">Reading Google Pay statement…</p>';
+  const totalsOk = g.stated && g.stated.sentPaise === g.sentPaise && g.stated.receivedPaise === g.receivedPaise;
+  const { accounts } = await api("/api/meta");
+  const jobs = [], skipped = [];
+  for (const grp of g.groups) {
+    const account = gpayAccountId(grp, accounts);
+    if (!account) { skipped.push(grp); continue; }
+    const qs = new URLSearchParams({ filename: `Google Pay · ${grp.label} · ${input.name}`, account });
+    const r = await api(`/api/import?${qs}`, { method: "POST", body: new TextEncoder().encode(rowsToTsv([GPAY_TSV_HEADER, ...grp.rows])) });
+    if (r.status !== "preview") { if (r.jobId) await api(`/api/import/${r.jobId}/cancel`, { method: "POST" }); skipped.push(grp); continue; }
+    jobs.push({ grp, r });
+  }
+  const check = totalsOk
+    ? `<p class="good-text small">✅ Read all ${g.count} payments. Totals match the statement: sent ${rupees(g.sentPaise)}, received ${rupees(g.receivedPaise)}.</p>`
+    : `<p class="bad-text small">⚠️ Read ${g.count} payments (sent ${rupees(g.sentPaise)}, received ${rupees(g.receivedPaise)})${g.stated ? `, but the statement says sent ${rupees(g.stated.sentPaise)}, received ${rupees(g.stated.receivedPaise)}` : ""}. Some rows weren't read. Check before importing.</p>`;
+  const nothing = jobs.every((j) => j.r.summary.matched + j.r.summary.newRows + j.r.summary.review === 0);
+  out.innerHTML = `${check}
+    ${jobs.map((j) => `<p><b>${esc(j.grp.label)}</b> · ${j.grp.rows.length} payments</p>${importSummaryHtml(j.r.summary)}`).join("")}
+    ${skipped.length ? `<p class="small muted">Not imported (account not tracked in Paisa): ${skipped.map((x) => `${esc(x.label)} (${x.rows.length})`).join(", ")}.</p>` : ""}
+    <div class="actions">${nothing ? "" : `<button class="primary" id="commit">Import all</button>`}<button class="secondary" id="cancel">${nothing ? "Close" : "Cancel"}</button></div>`;
+  const finishDoc = async () => { if (input.docId) await api(`/api/documents/${encodeURIComponent(input.docId)}/imported`, { method: "POST" }); };
+  $("#cancel").onclick = async () => {
+    for (const j of jobs) await api(`/api/import/${j.r.jobId}/cancel`, { method: "POST" });
+    if (nothing) await finishDoc();
+    out.innerHTML = '<p class="small muted">Closed. Nothing was saved.</p>';
+  };
+  if (!nothing) $("#commit").onclick = async () => {
+    $("#commit").disabled = true;
+    const total = { linked: 0, created: 0, review: 0 };
+    for (const j of jobs) {
+      const k = await commitAll(j.r.jobId, out, ` ${j.grp.label}`);
+      if (!k) return;
+      total.linked += k.linked; total.created += k.created; total.review += k.review;
+    }
+    await finishDoc();
+    out.innerHTML = `<p>✅ Google Pay imported: ${total.linked} confirmed · ${total.created} added · ${total.review} to review.</p>`;
   };
 }
 

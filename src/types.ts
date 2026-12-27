@@ -34,4 +34,20 @@ export interface ParsedTxn {
 export type ParseResult =
   | { type: "txn"; parser: string; txn: ParsedTxn }
   | { type: "ignored"; parser: string; reason: string; redact?: boolean }
-  | { type: "unparsed"; parser: string; reason: string };
+  | { type: "unparsed"; parser: string; reason: string }
+  | { type: "investment"; parser: string; inv: ParsedInvestment };
+
+/**
+ * A mutual-fund purchase confirmed by the fund house or the platform (CAMS, KFintech, INDmoney).
+ * Kept in its own table, never in the ledger: the money leaving the bank is already a ledger row
+ * (from SMS or a statement), so recording it again would double count.
+ */
+export interface ParsedInvestment {
+  fund: string;              // scheme name as printed
+  amountPaise: number | null; // some fund houses omit the amount; another email for the same SIP usually has it
+  txnDate: string;           // NAV / value / instalment date
+  platform: string;          // "INDmoney", "CAMS", "KFintech"
+  folio: string | null;
+  bankMask: string | null;   // last 4 of the paying bank account, when printed
+  reference: string | null;
+}

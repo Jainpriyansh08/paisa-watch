@@ -135,13 +135,14 @@ export async function recoverOrphans(deps: Deps, limit = 2): Promise<number> {
   const rows = await deps.db.all<{ id: string; source: Source; source_event_id: string; sender: string | null; subject: string | null; body: string; received_at: string }>(
     `SELECT id, source, source_event_id, sender, subject, body, received_at FROM raw_events r
       WHERE status='parsed' AND source IN ('gmail','sms') AND body IS NOT NULL AND ingested_at < ?
-        AND NOT EXISTS (SELECT 1 FROM transaction_sources s WHERE s.raw_event_id = r.id) LIMIT ?`,
+        AND NOT EXISTS (SELECT 1 FROM transaction_sources s WHERE s.raw_event_id = r.id)
+        AND NOT EXISTS (SELECT 1 FROM investment_sources i WHERE i.raw_event_id = r.id) LIMIT ?`,
     new Date(deps.now().getTime() - 5 * 60_000).toISOString(), limit);
   let n = 0;
   for (const r of rows) {
     const raw = { source: r.source, sourceEventId: r.source_event_id, sender: r.sender, subject: r.subject, body: r.body, receivedAt: r.received_at, live: false };
     const parsed = parseRaw(raw);
-    if (parsed.type === "txn") { await processParsed(r.id, raw, parsed, deps); n++; }
+    if (parsed.type === "txn" || parsed.type === "investment") { await processParsed(r.id, raw, parsed, deps); n++; }
   }
   return n;
 }
@@ -158,8 +159,8 @@ export async function replayUnparsed(deps: Deps, limit = 3): Promise<{ examined:
     if (parsed.type === "unparsed") { res.still++; continue; }
     const redact = parsed.type === "ignored" && parsed.redact === true;
     await deps.db.run(`UPDATE raw_events SET status=?, parser=?, detail=?, body=CASE WHEN ? THEN NULL ELSE body END WHERE id=?`,
-      parsed.type === "txn" ? "parsed" : "ignored", parsed.parser, parsed.type === "txn" ? null : parsed.reason, redact ? 1 : 0, r.id);
-    if (parsed.type === "txn") { await processParsed(r.id, raw, parsed, deps); res.recovered++; } else res.ignored++;
+      parsed.type === "ignored" ? "ignored" : "parsed", parsed.parser, parsed.type === "ignored" ? parsed.reason : null, redact ? 1 : 0, r.id);
+    if (parsed.type === "ignored") res.ignored++; else { await processParsed(r.id, raw, parsed, deps); res.recovered++; }
   }
   return res;
 }

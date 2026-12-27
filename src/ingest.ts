@@ -6,6 +6,7 @@ import { parseRaw } from "./parsers";
 import { scoreMatch, type Candidate, type Match } from "./reconcile";
 import { pairTransfers } from "./transfers";
 import { diffDays, istDate } from "./time";
+import { recordInvestment } from "./investments";
 import type { ParseResult, ParsedTxn, RawInput, Source } from "./types";
 
 export interface Deps {
@@ -18,7 +19,8 @@ export type Outcome =
   | { status: "duplicate_event" }
   | { status: "ignored" | "unparsed"; rawEventId: string; detail: string }
   | { status: "linked"; rawEventId: string; transactionId: string; matchType: "reference" | "fuzzy" }
-  | { status: "created" | "needs_review"; rawEventId: string; transactionId: string; live: boolean };
+  | { status: "created" | "needs_review"; rawEventId: string; transactionId: string; live: boolean }
+  | { status: "investment"; rawEventId: string; investmentId: string; merged: boolean };
 
 export interface ProcessOptions {
   /**
@@ -45,13 +47,13 @@ export function cleanMerchant(s: string | null): string | null {
 /** Layer-1 idempotency: returns the new raw event id, or null if this exact input was seen before. */
 export async function insertRaw(raw: RawInput, parsed: ParseResult, deps: Deps): Promise<string | null> {
   const rawEventId = deps.newId();
-  const status = parsed.type === "txn" ? "parsed" : parsed.type;
+  const status = parsed.type === "txn" || parsed.type === "investment" ? "parsed" : parsed.type;
   const redact = parsed.type === "ignored" && parsed.redact === true;
   const ins = await deps.db.run(
     `INSERT INTO raw_events (id, source, source_event_id, sender, subject, body, received_at, ingested_at, live, status, parser, detail)
      VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(source, source_event_id) DO NOTHING`,
     rawEventId, raw.source, raw.sourceEventId, raw.sender ?? null, raw.subject ?? null, redact ? null : raw.body,
-    raw.receivedAt, deps.now().toISOString(), raw.live ? 1 : 0, status, parsed.parser, parsed.type === "txn" ? null : parsed.reason);
+    raw.receivedAt, deps.now().toISOString(), raw.live ? 1 : 0, status, parsed.parser, "reason" in parsed ? parsed.reason : null);
   return ins.changes === 0 ? null : rawEventId;
 }
 
@@ -70,6 +72,10 @@ export async function ingestParsed(raw: RawInput, parsed: ParseResult, deps: Dep
 export async function processParsed(rawEventId: string, raw: RawInput, parsed: ParseResult, deps: Deps, opts: ProcessOptions = {}): Promise<Outcome> {
   const { db, cfg } = deps;
   const nowIso = deps.now().toISOString();
+  if (parsed.type === "investment") {
+    const r = await recordInvestment(deps, rawEventId, parsed.inv);
+    return { status: "investment", rawEventId, investmentId: r.id, merged: r.merged };
+  }
   if (parsed.type !== "txn") return { status: parsed.type, rawEventId, detail: parsed.reason };
 
   const p = parsed.txn;

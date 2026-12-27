@@ -1,5 +1,14 @@
 # Progress
 
+## 2026-12-27 — Sync pipeline overhaul
+
+- Gmail now also reads SBI credit/NEFT alerts and mutual-fund confirmations (INDmoney, CAMS, KFintech) → new Investments card on Home (`migrations/0008_investments.sql`).
+- Twice-daily resync: Apps Script deep-resends the last 3 days at 8:30 am/pm IST; the Worker's new 5th cron (`15 3,15 * * *`) heals and sends a Sync check notification.
+- Google Pay statement PDF import in the dashboard: groups by paying account (SBI, IDFC savings, RuPay card 2913), totals checked against the statement, UPI-id dedupe, no "not in statement" noise.
+- Push subscription self-heals on every app open.
+- Verified: 214/214 tests; the Google Pay reader on the real Jun–Nov statement reads 666/666 payments, totals equal to the paisa.
+- Not yet deployed: needs `npm run setup` (migration + Worker) and `npm run gmail` (Apps Script) on the Mac. iPhone SMS Shortcut still to be set up.
+
 _Last updated: 2026-12-20_
 
 ## iPhone notifications + Face ID (replaces the Telegram requirement)

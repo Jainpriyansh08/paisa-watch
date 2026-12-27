@@ -14,6 +14,7 @@ import { recoverOrphans, replayUnparsed, unmerge } from "./review";
 import type { FetchFn } from "./telegram";
 import { addDays, diffDays, istDate } from "./time";
 import { resolveCycle } from "./cycle";
+import { syncReport } from "./sync";
 import { formatPaise, ordinal } from "./money";
 import { addObligation, detectRecurring } from "./obligations";
 import { cycleReviewText, weeklyReviewText } from "./reviews";
@@ -222,6 +223,9 @@ export async function handle(req: Request, d: AppDeps): Promise<Response> {
  * "30 16 * * *"   22:00 IST daily digest.
  * "30 15 * * SUN"   Sunday 21:00 IST weekly review.
  */
+/** Twice-daily resync + report. Must match wrangler.toml. */
+export const SYNC_CRON = "15 3,15 * * *";
+
 export async function cron(d: AppDeps, cronExpr: string): Promise<void> {
   const cfg = await loadConfig(d.db);
   const nd = notifyDeps(d);
@@ -253,6 +257,16 @@ export async function cron(d: AppDeps, cronExpr: string): Promise<void> {
   }
   if (cronExpr === "30 16 * * *") {
     await notifyOnce(nd, `digest:${today}`, "digest", { level: "quiet", text: `🌙 Daily summary\n${await todayText(d, cfg)}`, url: "#/" });
+    return;
+  }
+  if (cronExpr === SYNC_CRON) {
+    // Twice a day (8:45 am / 8:45 pm IST): heal what can be healed, then say what arrived and what is silent.
+    await replayUnparsed(ingestDeps(d, cfg), 3);
+    await recoverOrphans(ingestDeps(d, cfg), 1);
+    await retryFailed(nd);
+    const am = now.getUTCHours() < 12;
+    const r = await syncReport(d.db, cfg, now, new Date(now.getTime() - 12 * 3600_000).toISOString(), am ? "morning" : "evening");
+    await notifyOnce(nd, `sync:${today}:${am ? "am" : "pm"}`, "sync_report", { level: "quiet", text: r.text, url: "#/more" });
     return;
   }
   if (cronExpr === "30 15 * * SUN") {

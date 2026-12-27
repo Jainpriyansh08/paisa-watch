@@ -1,7 +1,8 @@
 /**
  * Paisa Watch — Gmail poller (Google Apps Script, runs inside your own Google account).
  *
- * Reads ONLY IDFC FIRST alert emails and forwards their text to the Worker, signed with HMAC.
+ * Reads ONLY payment alert emails (IDFC FIRST, SBI credit/NEFT alerts) and mutual-fund purchase
+ * confirmations (INDmoney, CAMS, KFintech), and forwards their text to the Worker, signed with HMAC.
  * It never modifies, labels or deletes mail. All parsing happens in the Worker (tested code).
  *
  * Script properties (Project Settings → Script properties):
@@ -12,20 +13,40 @@
  * Setup: run `setup()` once from the editor and approve the permissions.
  */
 
-var QUERY = 'from:(noreply@idfcfirstbank.com OR transaction.alerts@idfcfirstbank.com)';
+var QUERY = 'from:(noreply@idfcfirstbank.com OR transaction.alerts@idfcfirstbank.com'
+  + ' OR cbsalerts.sbi@alerts.sbi.bank.in OR neftinfo.itps@alerts.sbi.bank.in'
+  + ' OR transactions@transactions.indmoney.com OR camsonline.com OR kfintech.com)';
 var MAX_PER_REQUEST = 2; // each alert can cost ~20 database queries; the Worker accepts 2 per request
 
 function props_() { return PropertiesService.getScriptProperties(); }
 
-/** Installs the 5-minute trigger (idempotent). */
+/** Installs the 5-minute poll and the twice-daily resync (idempotent). */
 function setup() {
   // `npm run gmail` uploads a Local.gs with LOCAL_CONFIG (Worker URL + secret); move it into Script properties.
   if (typeof LOCAL_CONFIG !== 'undefined' && LOCAL_CONFIG.WORKER_URL) props_().setProperties(LOCAL_CONFIG);
   ScriptApp.getProjectTriggers().forEach(function (t) {
-    if (t.getHandlerFunction() === 'poll') ScriptApp.deleteTrigger(t);
+    if (t.getHandlerFunction() === 'poll' || t.getHandlerFunction() === 'resync') ScriptApp.deleteTrigger(t);
   });
   ScriptApp.newTrigger('poll').timeBased().everyMinutes(5).create();
+  // 8:30 am and 8:30 pm IST (appsscript.json timeZone), just before the Worker's 8:45 sync report.
+  ScriptApp.newTrigger('resync').timeBased().atHour(8).nearMinute(30).everyDays(1).create();
+  ScriptApp.newTrigger('resync').timeBased().atHour(20).nearMinute(30).everyDays(1).create();
   poll();
+}
+
+/**
+ * Deep resync: re-sends every matching email from the last 3 days, ignoring the local "already sent" cache.
+ * Catches anything a failed or skipped poll missed. The Worker drops what it already has, so this is safe.
+ */
+function resync() {
+  var msgs = collect_(QUERY + ' newer_than:3d', 0, 100);
+  var failed = 0;
+  for (var i = 0; i < msgs.length; i += MAX_PER_REQUEST) {
+    var res = send_({ live: true, messages: msgs.slice(i, i + MAX_PER_REQUEST) });
+    if (!res.ok) failed++;
+  }
+  Logger.log('resync: ' + msgs.length + ' emails checked, ' + failed + ' failed request(s)');
+  trackHealth_(failed === 0);
 }
 
 /** Live polling: last 2 days of alerts; the Worker ignores anything it has already seen. */

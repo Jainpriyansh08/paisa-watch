@@ -1,3 +1,4 @@
+import { investmentSummary } from "./investments";
 import type { AppDeps } from "./app";
 import { cycleSummary } from "./budget";
 import { removeCap, setCap } from "./caps";
@@ -191,7 +192,8 @@ export async function handleWeb(req: Request, d: AppDeps): Promise<Response | nu
   if (path === "/api/summary" && req.method === "GET") {
     const s = await cycleSummary(d.db, dp.cfg, today);
     const sources = await sourceStatuses(d.db, dp.cfg, now);
-    return json({ summary: s, sources, settings: { thresholds: dp.cfg.thresholds, categoryWarnAt: dp.cfg.categoryWarnAt } });
+    const investments = await investmentSummary(d.db, s.cycle.start, s.cycle.end);
+    return json({ summary: s, sources, investments, settings: { thresholds: dp.cfg.thresholds, categoryWarnAt: dp.cfg.categoryWarnAt } });
   }
 
   if (path === "/api/meta" && req.method === "GET") {

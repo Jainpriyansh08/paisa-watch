@@ -135,7 +135,7 @@ export async function extractPages(pdfjs, data, password) {
   }
   const pages = [];
   try {
-    for (let n = 1; n <= Math.min(doc.numPages, 50); n++) {
+    for (let n = 1; n <= Math.min(doc.numPages, 120); n++) {
       const page = await doc.getPage(n);
       const tc = await page.getTextContent();
       pages.push({ items: tc.items.filter((i) => "str" in i).map((i) => ({ str: i.str, x: i.transform[4], y: i.transform[5], w: i.width })) });
@@ -146,3 +146,65 @@ export async function extractPages(pdfjs, data, password) {
   }
   return { pages };
 }
+
+// ---------- Google Pay "Transaction statement" PDF ----------
+// Each payment is a 3-line block:
+//   "01 Jun, 2026   Paid to INDmoney                         ₹600"
+//   "12:12 PM       UPI Transaction ID: 109922595783"
+//   "               Paid by State Bank of India 9967"        (received money: "Paid to <your account>")
+const GPAY_HEAD = /^(\d{1,2}) ([A-Z][a-z]{2}),? (\d{4})\s+(Paid to|Received from|Self transfer to)\s+(.+?)\s+₹\s?([\d,]+(?:\.\d{1,2})?)$/;
+const GPAY_TOTALS = /₹([\d,]+\.\d{2})\s+₹([\d,]+\.\d{2})/;
+const paise = (s) => Math.round(Number(s.replace(/,/g, "")) * 100);
+
+/**
+ * Returns null if this isn't a Google Pay statement. Otherwise
+ * { groups: [{ label, bank, digits, rows }], count, sentPaise, receivedPaise, stated: {sentPaise, receivedPaise} | null, unread }.
+ * rows use the CSV shape the server parser reads: [date, description, reference, debit, credit].
+ * Google Pay covers several of your accounts, so rows are grouped by the account that paid (or received).
+ */
+export function gpayFromPages(pages) {
+  const lines = toLines(pages).map(lineText);
+  if (!lines.some((l) => /UPI Transaction ID/i.test(l)) || !lines.some((l) => /Transaction statement/i.test(l))) return null;
+  const totals = lines.map((l) => GPAY_TOTALS.exec(l)).find(Boolean);
+  const groups = new Map();
+  let count = 0, sentPaise = 0, receivedPaise = 0, unread = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const m = GPAY_HEAD.exec(lines[i]);
+    if (!m) continue;
+    // The id and account usually follow directly; a page break can put a header/footer in between.
+    const next = [];
+    for (let j = i + 1; j < Math.min(lines.length, i + 6) && !GPAY_HEAD.test(lines[j]); j++) next.push(lines[j]);
+    const id = next.map((l) => /UPI Transaction ID:\s*(\d{12})/i.exec(l)).find(Boolean);
+    // "Paid by State Bank of India 9967" · "Paid by IDFC Bank XX13  RuPay credit card" · "Paid to Yes Bank 1885"
+    const acct = next.map((l) => /^(?:.*\s)?Paid (?:by|to)\s+(.+?)\s+X*(\d{2,4})(?:\s+(.*credit card.*))?$/i.exec(l)).find(Boolean);
+    if (!acct) { unread++; continue; }
+    const [, dd, mon, yyyy, what, who, amt] = m;
+    const p = paise(amt);
+    const credit = what === "Received from";
+    // Google Pay's own totals leave out self transfers; count the same way so the check can match.
+    if (credit) receivedPaise += p; else if (what !== "Self transfer to") sentPaise += p;
+    count++;
+    const card = !!acct[3];
+    const label = `${acct[1]} ${card ? "card " : ""}${acct[2]}`;
+    if (!groups.has(label)) groups.set(label, { label, bank: acct[1], digits: acct[2], card, rows: [] });
+    const ref = id ? id[1] : "";
+    const amount = (p / 100).toFixed(2);
+    groups.get(label).rows.push([`${dd.padStart(2, "0")}-${mon}-${yyyy}`, `UPI/${ref || "-"}/${who}/${what}`, ref, credit ? "" : amount, credit ? amount : ""]);
+  }
+  return {
+    groups: [...groups.values()], count, sentPaise, receivedPaise, unread,
+    stated: totals ? { sentPaise: paise(totals[1]), receivedPaise: paise(totals[2]) } : null,
+  };
+}
+
+/** Which tracked account a Google Pay account label refers to ("State Bank of India 9967", "IDFC FIRST Bank 13"). */
+export function gpayAccountId(group, accounts) {
+  const inst = /state bank|\bsbi\b/i.test(group.bank) ? "SBI" : /idfc/i.test(group.bank) ? "IDFC FIRST" : null;
+  if (!inst) return null;
+  const kind = group.card ? "credit_card" : "savings";
+  const hits = accounts.filter((a) => a.institution === inst && a.kind === kind && String(a.mask).endsWith(group.digits));
+  if (hits.length === 1) return hits[0].id;
+  if (hits.length === 0 && group.digits.length === 4) return `${inst === "SBI" ? "sbi" : "idfc"}_${group.card ? "cc" : "sb"}_${group.digits}`;
+  return null;
+}
+export const GPAY_TSV_HEADER = ["Date", "Description", "Reference", "Debit", "Credit"];

@@ -14,6 +14,9 @@ export function accountFromId(id: string): AccountRef | null {
   return { id, institution: m[1] === "sbi" ? "SBI" : "IDFC FIRST", accountKind: m[2] === "cc" ? "credit_card" : "savings", mask: m[3]! };
 }
 
+/** Files named like this cover only some of an account's payments (set by the dashboard's Google Pay import). */
+export const PARTIAL_STATEMENT = /\bGoogle Pay\b/i;
+
 export interface CommitCounts { created: number; linked: number; review: number; skipped: number }
 
 export interface ImportSummary {
@@ -104,7 +107,10 @@ async function plan(deps: Deps, account: AccountRef, st: ParsedStatement, fileNa
 
   // Anything paired (even uncertainly) or already awaiting a duplicate decision is not "missing" from the statement.
   const assigned = new Set(pairs.map((p) => p.candidateId));
-  const notInStatementIds = st.period ? open.filter((c) =>
+  // A Google Pay statement lists only payments made through Google Pay, so card swipes, ATM withdrawals or
+  // other apps' payments being absent from it says nothing: don't flag them.
+  const partial = PARTIAL_STATEMENT.test(fileName ?? "");
+  const notInStatementIds = st.period && !partial ? open.filter((c) =>
     c.status === "provisional" && !assigned.has(c.id) && !c.pending_dup && c.txn_date >= st.period!.start && c.txn_date <= st.period!.end
     && !(c.sources ?? "").split(",").includes("statement")).map((c) => c.id) : [];
 
