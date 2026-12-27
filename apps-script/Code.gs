@@ -67,6 +67,20 @@ function poll() {
 }
 
 /**
+ * One click from the editor: loads the last 30 days (cards, SBI credits, SIP confirmations) without alerts.
+ * Keeps going for up to ~4.5 minutes; if it logs "run again", run it again until it logs "done".
+ */
+function backfillLast30Days() {
+  var d = new Date(Date.now() - 30 * 86400000);
+  var after = Utilities.formatDate(d, 'Asia/Kolkata', 'yyyy/MM/dd');
+  var started = Date.now();
+  while (Date.now() - started < 270000) {
+    if (backfill(after) === 'done') { Logger.log('done: last 30 days loaded'); return; }
+  }
+  Logger.log('run again to continue');
+}
+
+/**
  * Historical backfill — never triggers live alerts.
  * Example: backfill('2026/10/01') then run again until it logs "done".
  */
@@ -74,7 +88,7 @@ function backfill(afterDate) {
   var PAGE = 20; // threads per run; messages are then sent MAX_PER_REQUEST at a time
   var start = Number(props_().getProperty('BACKFILL_OFFSET') || '0');
   var msgs = collect_(QUERY + ' after:' + afterDate, start, PAGE);
-  if (!msgs.length) { props_().deleteProperty('BACKFILL_OFFSET'); Logger.log('done'); return; }
+  if (!msgs.length) { props_().deleteProperty('BACKFILL_OFFSET'); Logger.log('done'); return 'done'; }
   for (var i = 0; i < msgs.length; i += MAX_PER_REQUEST) {
     var res = send_({ live: false, messages: msgs.slice(i, i + MAX_PER_REQUEST) });
     if (!res.ok) throw new Error('Backfill failed at offset ' + start + ': ' + res.code + ' ' + res.text + ' — run again to resume');
