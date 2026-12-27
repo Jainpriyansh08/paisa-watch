@@ -4,9 +4,10 @@ compatibility_date = "2025-01-01"
 workers_dev = true
 
 # Every minute: reminders + chunked statement imports. Every 10 min: rotating maintenance (retries, staleness, cycle review, bill detection).
+# The 10-minute cron also runs the twice-daily sync check at 03:20 / 15:20 UTC (8:50 am/pm IST).
 # 16:30 UTC = 22:00 IST daily digest. Sunday 15:30 UTC = 21:00 IST weekly review.
 [triggers]
-crons = ["* * * * *", "*/10 * * * *", "30 16 * * *", "30 15 * * SUN", "15 3,15 * * *"]
+crons = ["* * * * *", "*/10 * * * *", "30 16 * * *", "30 15 * * SUN"]
 
 [[d1_databases]]
 binding = "DB"

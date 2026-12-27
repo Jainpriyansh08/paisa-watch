@@ -15,7 +15,7 @@ amount + date + account), so the same payment arriving from two sources is count
 Not covered: SBI **does not email UPI debits**, and Google Pay sends no per-payment email. Between
 statements, Google Pay payments are only seen through bank SMS.
 
-## Twice-daily sync (8:45 am / 8:45 pm IST)
+## Twice-daily sync (8:50 am / 8:50 pm IST)
 
 1. The Apps Script re-sends every matching email from the last 3 days (8:30). Anything a failed poll missed is picked up; anything already stored is ignored.
 2. The Worker (`SYNC_CRON`) re-reads messages that failed to parse, finishes half-processed ones, retries undelivered notifications, then sends a **Sync check** notification:

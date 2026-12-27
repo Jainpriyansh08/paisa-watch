@@ -73,9 +73,9 @@ const SECRETS: Env = {
   SMS_INGEST_TOKEN: "sms-token-0123456789abcdef", GMAIL_HMAC_SECRET: "gmail-hmac-0123456789abcdef", API_TOKEN: "api-token-0123456789abcdef",
 };
 let inner: Db, d: AppDeps, used: number, sends: Array<Record<string, unknown>>;
-let now = new Date("2026-12-24T15:15:00Z");
+let now = new Date("2026-12-24T15:20:00Z");
 beforeEach(() => {
-  inner = F.makeDb(); sends = []; used = 0; now = new Date("2026-12-24T15:15:00Z");
+  inner = F.makeDb(); sends = []; used = 0; now = new Date("2026-12-24T15:20:00Z");
   const tick = () => { used++; };
   const db: Db = {
     run: (s, ...p) => { tick(); return inner.run(s, ...p); },
@@ -149,6 +149,9 @@ describe("twice-daily sync check", () => {
     expect(text).toContain("No phone is subscribed");
     await cron(d, SYNC_CRON);
     expect(sends).toHaveLength(1); // deduped
+    now = new Date("2026-12-25T09:20:00Z"); // any other 10-minute run: no report
+    await cron(d, SYNC_CRON);
+    expect(sends.filter((x) => String(x.text).includes("Sync check"))).toHaveLength(1);
   });
 });
 

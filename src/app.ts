@@ -223,8 +223,12 @@ export async function handle(req: Request, d: AppDeps): Promise<Response> {
  * "30 16 * * *"   22:00 IST daily digest.
  * "30 15 * * SUN"   Sunday 21:00 IST weekly review.
  */
-/** Twice-daily resync + report. Must match wrangler.toml. */
-export const SYNC_CRON = "15 3,15 * * *";
+/**
+ * Twice-daily resync + report. The Workers Free plan allows only 5 cron triggers per account, so this
+ * rides on the 10-minute cron: the runs at 03:20 and 15:20 UTC (8:50 am / 8:50 pm IST).
+ */
+export const SYNC_CRON = "*/10 * * * *";
+const isSyncSlot = (now: Date) => (now.getUTCHours() === 3 || now.getUTCHours() === 15) && Math.floor(now.getUTCMinutes() / 10) === 2;
 
 export async function cron(d: AppDeps, cronExpr: string): Promise<void> {
   const cfg = await loadConfig(d.db);
@@ -259,7 +263,7 @@ export async function cron(d: AppDeps, cronExpr: string): Promise<void> {
     await notifyOnce(nd, `digest:${today}`, "digest", { level: "quiet", text: `🌙 Daily summary\n${await todayText(d, cfg)}`, url: "#/" });
     return;
   }
-  if (cronExpr === SYNC_CRON) {
+  if (cronExpr === SYNC_CRON && isSyncSlot(now)) {
     // Twice a day (8:45 am / 8:45 pm IST): heal what can be healed, then say what arrived and what is silent.
     await replayUnparsed(ingestDeps(d, cfg), 3);
     await recoverOrphans(ingestDeps(d, cfg), 1);
