@@ -148,11 +148,19 @@ export async function recoverOrphans(deps: Deps, limit = 2): Promise<number> {
 }
 
 /** Re-run current parsers over stored messages that previously failed to parse. Never sends live alerts. */
-export async function replayUnparsed(deps: Deps, limit = 3): Promise<{ examined: number; recovered: number; ignored: number; still: number }> {
+/**
+ * Re-reads stored messages that no parser understood (after a parser update). Walks them oldest first;
+ * `after` is the cursor from the previous call, so messages that still can't be read never block the rest.
+ * `next` is null once the end is reached.
+ */
+export async function replayUnparsed(deps: Deps, limit = 3, after: string | null = null): Promise<{ examined: number; recovered: number; ignored: number; still: number; next: string | null }> {
+  const [afterAt, afterId] = after ? [after.slice(0, after.lastIndexOf("|")), after.slice(after.lastIndexOf("|") + 1)] : ["", ""];
   const rows = await deps.db.all<{ id: string; source: Source; source_event_id: string; sender: string | null; subject: string | null; body: string; received_at: string }>(
     `SELECT id, source, source_event_id, sender, subject, body, received_at FROM raw_events
-      WHERE status='unparsed' AND body IS NOT NULL AND source IN ('gmail','sms') ORDER BY received_at LIMIT ?`, limit);
-  const res = { examined: rows.length, recovered: 0, ignored: 0, still: 0 };
+      WHERE status='unparsed' AND body IS NOT NULL AND source IN ('gmail','sms') AND (received_at > ? OR (received_at = ? AND id > ?))
+      ORDER BY received_at, id LIMIT ?`, afterAt, afterAt, afterId, limit);
+  const last = rows[rows.length - 1];
+  const res = { examined: rows.length, recovered: 0, ignored: 0, still: 0, next: rows.length === limit && last ? `${last.received_at}|${last.id}` : null };
   for (const r of rows) {
     const raw = { source: r.source, sourceEventId: r.source_event_id, sender: r.sender, subject: r.subject, body: r.body, receivedAt: r.received_at, live: false };
     const parsed = parseRaw(raw);

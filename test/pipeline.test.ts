@@ -222,3 +222,58 @@ describe("Google Pay statement", () => {
     expect(await inner.first("SELECT COUNT(*) AS n FROM review_items WHERE reason = 'not_in_statement'")).toEqual({ n: 0 });
   });
 });
+
+// ---- Real plain-text layouts Gmail delivers (folios and names made up) ----
+const PT = {
+  indV1: ` sip_autopayment_success_final \n\nCongrats! SIP Auto Payment of ₹250.00 is successful. \n\nThe auto payment of ₹250.00 for your 7th SIP instalment in HDFC Multi Cap \nFund Direct Growth has been received successfully by BSE. \n\nFolio ID 11111111 \nSIP Amount ₹250.00 \nFrequency DAILY \nSIP Due Date 24 Dec 26 \nInstalment Number 7th \nPlan 0% commission direct fund \nAttached Bank a/c STATE BANK OF INDIA (******0001) \n`,
+  indV2: ` sip_auto_pay_done_v2 \n\nAuto payment for your *8th* SIP installment of *₹500* in *Quant ELSS Tax \nSaver Growth Option Direct Plan* is successful. \n\n⏳The allotment of units is in-progress! (Expected latest by 28 Dec 2026). \nExpected NAV Date: 24 Dec 2026 \n\nFolio Number 500000000001 \nOrder ID 80000001 \nInstallment Number 8th \nInstallment Date 24/12/2026 \nSIP Amount received ₹500 \nAttached Bank a/c STATE BANK OF INDIA \n`,
+  icici: ` ICIC \n\nThank you for choosing to invest in ICICI Prudential Technology Fund - \nDirect Plan - Growth.We confirm that your investment application is \nprocessed in your folio.\nFolio No *11111111* \nScheme Name *ICICI Prudential Technology Fund - Direct Plan - Growth* \nAmount(Rs.) *400.00* \nStamp Duty(Rs.) *0.02* \nNet Amount (Rs.) *399.98* \nValue Date *24-Dec-2026* \nNet Asset Value (Rs.) *206.31* \n`,
+  bandhan: `We are glad to confirm that the same has been processed for trade date of \n02-Dec-2026 and request you to note the details of your transaction: \nScheme Bandhan Income Plus Arbitrage Active FOF-Regular Plan-Growth \n(Formerly Bandhan Income Plus Arbitrage Fund of Funds-Regular Plan-Growth ) \nAmount 1,000.00 \nStamp Duty 0.05 \nNAV 47.1356 \n`,
+  kotak: "Dear Test User, Thank you for your investment in Kotak Mutual fund!\r\r\n\r\r\nYour purchase request in Kotak Equity Savings Fund - Growth (Regular Plan) for Rs. 999.95 has been processed at the NAV of 27.9432 on 02-Dec-2026 for 35.785 Units. \r\r\n",
+  whiteoak: `We are pleased to inform you that 53.025 units have been allotted for your \nPurchase request in WhiteOak Capital - Flexi Cap Fund - Regular Plan Growth \nfor Rs. 1,000.00 at NAV of Rs. 18.8580 (NAV Date: 02-Dec-2026) under Folio \nno 1000000001.\n`,
+  quant: `This is to update you that your Additional Purchase transaction in Folio \nNumber XXXXXXXX0001 has been processed.\n\nFollowing are the details of your transaction:\nTransaction Reference Number 1100000001\nTransaction Mode Exchange - Physical\nScheme Details quant ELSS Tax Saver Fund - Direct Plan \nNAV Date 24/12/2026 \nNAV (Rs. per unit) 465.3142\nUnits (Nos.) Allotted 1.074 \nAmount (Rs.) / units 499.98 \n`,
+  mirae: `We are pleased to inform you that your Systematic Investment purchase of \nunits in MIRAE ASSET AGGRESSIVE HYBRID FUND (FORMERLY MIRAE ASSET \nHYBRID-EQUITY FUND ) - REGULAR PLAN dated 02/12/2026 has been processed.\n`,
+};
+describe("mutual-fund emails as Gmail delivers them (plain text)", () => {
+  const ind = "transactions@transactions.indmoney.com";
+  it("reads every purchase layout seen in the mailbox", () => {
+    expect(inv(parseMfEmail(ind, "Congrats! SIP Auto Payment of ₹250.00 is successful.", PT.indV1))).toEqual(
+      { fund: "HDFC Multi Cap Fund Direct Growth", amountPaise: 25000, txnDate: "2026-12-24", platform: "INDmoney", folio: "11111111", bankMask: "0001", reference: null });
+    expect(inv(parseMfEmail(ind, "Your SIP Auto Payment for ₹500 successful!", PT.indV2))).toMatchObject(
+      { fund: "Quant ELSS Tax Saver Growth Option Direct Plan", amountPaise: 50000, txnDate: "2026-12-24", folio: "500000000001" });
+    expect(inv(parseMfEmail("enq_P@camsonline.com", "Folio 11111111 - Processing of systematic Purchase in ICICI Prudential Mutual Fund", PT.icici))).toMatchObject(
+      { fund: "ICICI Prudential Technology Fund - Direct Plan - Growth", amountPaise: 40000, txnDate: "2026-12-24", folio: "11111111" });
+    expect(inv(parseMfEmail("enq_g@camsonline.com", "Confirmation of Purchase processed in Folio No 1111111", PT.bandhan))).toMatchObject(
+      { fund: "Bandhan Income Plus Arbitrage Active FOF-Regular Plan-Growth", amountPaise: 100000, txnDate: "2026-12-02", folio: "1111111" });
+    expect(inv(parseMfEmail("enq_k@camsonline.com", "Folio 11111111 - Processing of Purchase in Kotak Mutual Fund", PT.kotak))).toMatchObject(
+      { fund: "Kotak Equity Savings Fund - Growth (Regular Plan)", amountPaise: 99995, txnDate: "2026-12-02" });
+    expect(inv(parseMfEmail("enq_woc@camsonline.com", "Processing of Purchase in WhiteOak Capital Mutual Fund - Folio No. 1000000001", PT.whiteoak))).toMatchObject(
+      { fund: "WhiteOak Capital - Flexi Cap Fund - Regular Plan Growth", amountPaise: 100000, txnDate: "2026-12-02", folio: "1000000001" });
+    expect(inv(parseMfEmail("customercare_quant@kfintech.com", "Your Additional Purchase transaction in Folio No.XXXXXXXX0001 is processed", PT.quant))).toMatchObject(
+      { fund: "quant ELSS Tax Saver Fund - Direct Plan", amountPaise: 49998, txnDate: "2026-12-24", reference: "1100000001" });
+    expect(inv(parseMfEmail("miraeasset.transaction@kfintech.com", "SIP Transaction confirmation/ Folio no: XXXXXXX0001 - PFRG", PT.mirae))).toMatchObject(
+      { fund: "MIRAE ASSET AGGRESSIVE HYBRID FUND - REGULAR PLAN", amountPaise: null, txnDate: "2026-12-02", folio: "XXXXXXX0001" });
+  });
+  it("skips mails that repeat or aren't purchases, so nothing is counted twice", () => {
+    for (const s of ["Your SIP Installment of ₹2,999 successful. Units Allocated!", "Congrats! Your SIP order of ₹500 is successfully registered.",
+      "Weekly Statement of INDmoney - Funds & Securities", "Annual Income Updated Successfully", "🔔 PRIYANSH, Dividend Received: $0.11 from X"])
+      expect(parseMfEmail(ind, s, "Congrats! Allotment of units for 2nd SIP installment dated 21/12/2026 of ₹2,999 in Quant Small Cap Fund is successful.").type).toBe("ignored");
+    expect(parseMfEmail("mfservice@kfintech.com", "Your Systematic Investment request received in Folio No. XXXXXXXX0001", "request received").type).toBe("ignored");
+  });
+});
+
+describe("re-reading unreadable messages", () => {
+  it("walks past messages that still can't be read instead of stopping at them", async () => {
+    const deps = { db: inner, cfg: F.testConfig(), now: () => new Date("2026-12-27T10:00:00Z"), newId: F.seqId };
+    // 4 messages nobody can read yet, then one the current parser can.
+    for (let i = 0; i < 4; i++)
+      await inner.run(`INSERT INTO raw_events (id, source, source_event_id, sender, subject, body, received_at, ingested_at, status, parser) VALUES (?, 'gmail', ?, 'x@kfintech.com', 'SIP Transaction confirmation', 'unknown layout', ?, ?, 'unparsed', 'kfintech_email_v1')`, `u${i}`, `g${i}`, `2026-12-0${i + 1}T00:00:00Z`, `2026-12-0${i + 1}T00:00:00Z`);
+    await inner.run(`INSERT INTO raw_events (id, source, source_event_id, sender, subject, body, received_at, ingested_at, status, parser) VALUES ('u9', 'gmail', 'g9', 'customercare_quant@kfintech.com', 'Additional Purchase', ?, '2026-12-24T10:00:00Z', '2026-12-24T10:00:00Z', 'unparsed', 'kfintech_email_v1')`, PT.quant);
+    const { replayUnparsed } = await import("../src/review");
+    const a = await replayUnparsed(deps, 3);
+    expect(a).toMatchObject({ examined: 3, recovered: 0, still: 3 });
+    const b = await replayUnparsed(deps, 3, a.next);
+    expect(b).toMatchObject({ examined: 2, recovered: 1, still: 1, next: null });
+    expect(await inner.first("SELECT amount_paise FROM investments")).toEqual({ amount_paise: 49998 });
+  });
+});

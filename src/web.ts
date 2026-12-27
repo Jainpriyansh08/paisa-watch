@@ -170,8 +170,8 @@ export async function handleWeb(req: Request, d: AppDeps): Promise<Response | nu
     return json({ status: r, error: err ?? null }, r === "sent" ? 200 : 502);
   }
   if (path === "/api/replay" && req.method === "POST") {
-    // Same as POST /v1/replay, for a signed-in phone: re-reads up to 3 unreadable messages per call.
-    return json(await replayUnparsed(dp));
+    // Same as POST /v1/replay, for a signed-in phone: re-reads up to 5 unreadable messages per call; pass ?after=<next> to continue.
+    return json(await replayUnparsed(dp, 5, url.searchParams.get("after")));
   }
   if (path === "/api/pair" && req.method === "POST") {
     const t = await createPairingToken(d.db, now, 15);

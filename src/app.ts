@@ -264,8 +264,11 @@ export async function cron(d: AppDeps, cronExpr: string): Promise<void> {
     return;
   }
   if (cronExpr === SYNC_CRON && isSyncSlot(now)) {
-    // Twice a day (8:45 am / 8:45 pm IST): heal what can be healed, then say what arrived and what is silent.
-    await replayUnparsed(ingestDeps(d, cfg), 3);
+    // Twice a day (8:50 am / 8:50 pm IST): heal what can be healed, then say what arrived and what is silent.
+    // Re-reading resumes where the last run stopped, so unreadable messages never block newer ones.
+    const cur = await d.db.first<{ value: string }>("SELECT value FROM settings WHERE key = 'replayCursor'");
+    const rep = await replayUnparsed(ingestDeps(d, cfg), 3, cur ? (JSON.parse(cur.value) as string) : null);
+    await d.db.run("INSERT INTO settings (key, value) VALUES ('replayCursor', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", JSON.stringify(rep.next));
     await recoverOrphans(ingestDeps(d, cfg), 1);
     await retryFailed(nd);
     const am = now.getUTCHours() < 12;

@@ -575,13 +575,15 @@ async function renderMore() {
     $("#replay").disabled = true;
     const total = { recovered: 0, ignored: 0, still: 0 };
     try {
-      for (let i = 0; i < 40; i++) { // 3 per call; stop once a call makes no progress
-        const r = await api("/api/replay", { method: "POST" });
-        total.recovered += r.recovered; total.ignored += r.ignored; total.still = r.still;
+      let after = null;
+      for (let i = 0; i < 200; i++) { // 5 per call, oldest first, until the end
+        const r = await api(`/api/replay${after ? `?after=${encodeURIComponent(after)}` : ""}`, { method: "POST" });
+        total.recovered += r.recovered; total.ignored += r.ignored; total.still += r.still;
         $("#replay-msg").textContent = `Recorded ${total.recovered}, skipped ${total.ignored}…`;
-        if (r.recovered + r.ignored === 0) break;
+        if (!r.next) break;
+        after = r.next;
       }
-      toast(`Recorded ${total.recovered} payment(s)`);
+      toast(`Recorded ${total.recovered} · skipped ${total.ignored}${total.still ? ` · ${total.still} still unreadable` : ""}`);
       route();
     } catch (e) { $("#replay-msg").textContent = e.message; $("#replay").disabled = false; }
   };
