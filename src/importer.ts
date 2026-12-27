@@ -133,8 +133,11 @@ function toParsedTxn(account: AccountRef, r: StatementRow): ParsedTxn {
   const d = r.description;
   let hint: ParsedTxn["hint"];
   if (account.accountKind === "credit_card") {
-    hint = r.direction === "debit" ? "purchase" : /refund|revers/i.test(d) ? "refund"
-      : /payment|thank you|received|autopay|bbps|neft|imps|upi/i.test(d) ? "card_payment_received" : "refund";
+    // Card credits: merchant refunds ("UPI/CR/…", "UPI/REF/…", fuel-surcharge waivers) vs paying the bill
+    // ("IFT/…" transfers from your savings account, "UPI/<id>/<date>/" with no merchant, BBPS/NEFT payments).
+    hint = r.direction === "debit" ? "purchase"
+      : /refund|revers|\/(?:CR|REF|REV)\/|waiver|cashback|adjustment/i.test(d) ? "refund"
+      : /payment|thank you|received|autopay|bbps|neft|imps|\bIFT\/|^UPI\/\d{12}\/\d{6}\/?$/i.test(d) ? "card_payment_received" : "refund";
   } else {
     hint = r.direction === "debit" ? "transfer_out" : /\bREV\b|revers|refund/i.test(d) ? "reversal" : "transfer_in";
   }

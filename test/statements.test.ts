@@ -63,6 +63,11 @@ describe("statement parser", () => {
   it("extracts references and payees from narrations", () => {
     expect(extractReference("UPI/DR/512345678901/NAME/BANK")).toBe("512345678901");
     expect(extractReference("NEFT-AXISCN0000000001-ACME CORP")).toBe("AXISCN0000000001");
+    // reversals and monthly SIP mandates repeat a number that is not unique to the row
+    expect(extractReference("UPI/REV/618001730362/9811710/Reversal Request")).toBeNull();
+    expect(extractReference("UPI/CREDIT ADJUSTMENT/110679182836/14-09-26")).toBeNull();
+    expect(extractReference("010726000227 SIP WOCFlexi Cap Fund-Reg(G)")).toBeNull();
+    expect(extractReference("UPI/DR/110679182836/LinkedIn/ICIC/linkedi/MandateRequest")).toBe("110679182836");
     expect(extractReference("ATM WDL")).toBeNull();
     expect(extractCounterparty("TO TRANSFER-UPI/DR/512345678901/CHAI POINT/YESB/x@ybl/UPI--")).toBe("CHAI POINT");
   });

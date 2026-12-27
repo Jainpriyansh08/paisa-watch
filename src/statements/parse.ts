@@ -69,6 +69,10 @@ function amountCell(s: string | undefined): number | null {
 
 /** UPI RRN (12 digits) or NEFT/IMPS references embedded in narrations like "UPI/DR/512345678901/NAME/…". */
 export function extractReference(desc: string, refCell?: string): string | null {
+  // A reversal or adjustment repeats the original payment's UPI id: it is its own (opposite) row, not the same one.
+  if (/\/(?:REV|CREDIT ADJUSTMENT)\/|\bREVERSAL\b/i.test(desc)) return null;
+  // SIP / mandate / standing-instruction debits print the mandate number, which repeats every month.
+  if (/\b(?:SIP|NACH|ACH|ECS|MANDATE|SI)\b/i.test(desc) && !/(?:UPI|IMPS)[\/-]/i.test(desc)) return null;
   const upi = /(?:UPI|IMPS)[\/-](?:[A-Z0-9]{2,4}[\/-])?(\d{12})\b/i.exec(desc) ?? /(?:^|\D)(\d{12})(?:\D|$)/.exec(desc);
   if (upi) return upi[1]!;
   const neft = /NEFT[\s\/:-]*(?:CR|DR)?[\s\/:-]*([A-Z]{4}[A-Z0-9]{6,18})/i.exec(desc);

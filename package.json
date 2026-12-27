@@ -19,7 +19,8 @@
     "setup": "node scripts/setup.mjs",
     "pair": "node scripts/setup.mjs --pair",
     "e2e": "node scripts/e2e-local.mjs",
-    "gmail": "node scripts/gmail-connect.mjs"
+    "gmail": "node scripts/gmail-connect.mjs",
+    "import": "node scripts/import-file.mjs"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20250101.0",
